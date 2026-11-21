@@ -26,6 +26,7 @@ import com.futo.platformplayer.constructs.TaskHandler
 import com.futo.platformplayer.logging.Logger
 import com.futo.platformplayer.states.StateApp
 import com.futo.platformplayer.states.StatePlatform
+import com.futo.platformplayer.states.StateMeta
 import com.futo.platformplayer.views.buttons.BigButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -218,7 +219,9 @@ class ShortsFragment : MainFragment() {
                 val time = measureTimeMillis {
                     currentShortsPager!!.nextPage();
                 }
-                val newVideos = currentShortsPager!!.getResults();
+                val newVideos = currentShortsPager!!.getResults().let {
+                    if (isChannelShortsMode) it else StateMeta.instance.filterHiddenCreators(it)
+                };
                 val prevCount = customViewAdapter!!.itemCount
                 Logger.i(TAG, "Shorts nextPage took ${time}ms, ${prevCount}-${prevCount + newVideos.size}, hasMore: ${currentShortsPager?.hasMorePages()}");
                 currentShorts.addAll(newVideos)
@@ -253,7 +256,7 @@ class ShortsFragment : MainFragment() {
                 val timeLoadPage = System.currentTimeMillis() - loadPageStart;
                 Logger.i(TAG, "Shorts loadPage took ${timeLoadPage}ms");
                 mainShorts.clear()
-                mainShorts.addAll(pager.getResults())
+                mainShorts.addAll(StateMeta.instance.filterHiddenCreators(pager.getResults()))
                 mainShortsPager = pager
 
                 if (!isChannelShortsMode) {

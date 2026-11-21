@@ -49,6 +49,7 @@ import com.futo.platformplayer.fragment.mainactivity.main.VideoDetailFragment
 import com.futo.platformplayer.logging.Logger
 import com.futo.platformplayer.models.ImportCache
 import com.futo.platformplayer.states.StateApp
+import com.futo.platformplayer.states.StateMeta
 import com.futo.platformplayer.states.StateBackup
 import com.futo.platformplayer.states.StatePlugins
 import com.futo.platformplayer.stores.v2.ManagedStore
@@ -389,6 +390,34 @@ class UIDialogs {
             showDialog(context, R.drawable.ic_no_internet_86dp, context.getString(R.string.data_retry), reason, null, 0, closeButtonAction, retryButtonAction)
         }
 
+
+        /** Lists blocked creators; unchecking one and pressing Save unblocks it. */
+        fun showBlockedCreatorsDialog(context: Context) {
+            val creators = StateMeta.instance.getHiddenCreators();
+            if (creators.isEmpty()) {
+                toast(context, context.getString(R.string.no_blocked_creators));
+                return;
+            }
+            val checked = BooleanArray(creators.size) { true };
+            AlertDialog.Builder(context)
+                .setTitle(context.getString(R.string.blocked_creators))
+                .setMultiChoiceItems(creators.map { it.second }.toTypedArray(), checked) { _, which, isChecked ->
+                    checked[which] = isChecked;
+                }
+                .setPositiveButton(context.getString(R.string.save)) { _, _ ->
+                    var removed = 0;
+                    for (i in creators.indices) {
+                        if (!checked[i]) {
+                            StateMeta.instance.removeHiddenCreator(creators[i].first);
+                            removed++;
+                        }
+                    }
+                    if (removed > 0)
+                        toast(context, context.getString(R.string.creators_unblocked).replace("{count}", removed.toString()));
+                }
+                .setNegativeButton(context.getString(R.string.cancel), null)
+                .show();
+        }
 
         fun showConfirmationDialog(context: Context, text: String, action: () -> Unit, cancelAction: (() -> Unit)? = null, dismissAction: (() -> Unit)? = null): AlertDialog {
             val confirmButtonAction = Action(context.getString(R.string.confirm), action, ActionStyle.PRIMARY)

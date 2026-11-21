@@ -169,6 +169,8 @@ abstract class TvFeedFragment : Fragment() {
 
     protected abstract suspend fun fetch(): IPager<IPlatformContent>
 
+    protected open fun filterVideos(videos: List<IPlatformVideo>): List<IPlatformVideo> = videos
+
     protected open fun createLoadingPlaceholder(): View? = null
 
     protected open fun configureHeader() {
@@ -205,7 +207,7 @@ abstract class TvFeedFragment : Fragment() {
                             else it.nextPage()
                         }
                     else fetch()
-                    current to current.getResults().filterIsInstance<IPlatformVideo>()
+                    current to filterVideos(current.getResults().filterIsInstance<IPlatformVideo>())
                 }
                 pager = page.first
                 val previousCount = videos.size

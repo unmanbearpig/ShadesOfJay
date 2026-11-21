@@ -42,6 +42,7 @@ import com.futo.platformplayer.images.GlideHelper.Companion.crossfade
 import com.futo.platformplayer.logging.Logger
 import com.futo.platformplayer.models.SearchType
 import com.futo.platformplayer.models.Subscription
+import com.futo.platformplayer.states.StateMeta
 import com.futo.platformplayer.states.StatePlatform
 import com.futo.platformplayer.states.StatePlayer
 import com.futo.platformplayer.states.StatePlaylists
@@ -408,6 +409,24 @@ class ChannelFragment : MainFragment() {
                             }
                         }
                     })
+            })
+
+            buttons.add(Pair(R.drawable.ic_block) {
+                if (StateMeta.instance.isCreatorHidden(channel.url)) {
+                    UIDialogs.showConfirmationDialog(context,
+                        context.getString(R.string.unblock_creator_confirm).replace("{channelName}", channel.name),
+                        {
+                            StateMeta.instance.removeHiddenCreator(channel.url)
+                            UIDialogs.toast(context, context.getString(R.string.creator_unblocked).replace("{channelName}", channel.name))
+                        })
+                } else {
+                    UIDialogs.showConfirmationDialog(context,
+                        context.getString(R.string.block_creator_confirm).replace("{channelName}", channel.name),
+                        {
+                            StateMeta.instance.addHiddenCreator(channel.url, channel.name)
+                            UIDialogs.toast(context, context.getString(R.string.creator_blocked).replace("{channelName}", channel.name))
+                        })
+                }
             })
 
             _fragment.lifecycleScope.launch(Dispatchers.IO) {

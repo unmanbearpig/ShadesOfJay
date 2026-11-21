@@ -216,10 +216,11 @@ internal interface TvSearchSource {
             }
 
             override fun visible(content: IPlatformContent): Boolean {
+                if (StateMeta.instance.isCreatorHidden(
+                        if (content is IPlatformChannelContent) content.url else content.author.url))
+                    return false
                 if (!Settings.instance.search.hidefromSearch) return true
-                return !StateMeta.instance.isVideoHidden(content.url) &&
-                    !StateMeta.instance.isCreatorHidden(
-                        if (content is IPlatformChannelContent) content.url else content.author.url)
+                return !StateMeta.instance.isVideoHidden(content.url)
             }
 
             private fun clients() =

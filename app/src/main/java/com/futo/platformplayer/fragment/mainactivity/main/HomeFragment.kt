@@ -333,10 +333,8 @@ class HomeFragment : MainFragment() {
         }
 
         override fun filterResults(results: List<IPlatformContent>): List<IPlatformContent> {
-            return results.filter {
+            return super.filterResults(results).filter {
                 if(StateMeta.instance.isVideoHidden(it.url))
-                    return@filter false;
-                if(StateMeta.instance.isCreatorHidden(it.author.url))
                     return@filter false;
 
                 if(fragment._toggleRecent && (it.datetime?.getNowDiffHours() ?: 0) > 25)

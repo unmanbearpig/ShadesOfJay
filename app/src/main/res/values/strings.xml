@@ -17,8 +17,8 @@
     <string name="advanced_settings">Advanced Settings</string>
     <string name="advanced_settings_description">If advanced settings should be shown, this exposes additional settings to finetune your experience.</string>
     <string name="progress_bar_description">If a historical progress bar should be shown</string>
-    <string name="hide_hidden_from_search">Hide hidden from home in search</string>
-    <string name="hide_hidden_from_search_description">Hide videos and creators hidden from home also in search results</string>
+    <string name="hide_hidden_from_search">Hide hidden videos in search</string>
+    <string name="hide_hidden_from_search_description">Hide videos hidden from home also in search results. Blocked creators are always hidden.</string>
     <string name="recommendations">Recommendations</string>
     <string name="more">More</string>
     <string name="playlists">Playlists</string>
@@ -723,6 +723,16 @@
     <string name="hide">Hide</string>
     <string name="hide_from_home">Hide from Home</string>
     <string name="hide_creator_from_home">Hide Creator from Home</string>
+    <string name="block_creator">Block Creator</string>
+    <string name="block_creator_description">Hide everywhere except their channel page</string>
+    <string name="block_creator_confirm">Block {channelName}? Their content will be hidden from home, search, recommendations, shorts and subscriptions.</string>
+    <string name="unblock_creator_confirm">{channelName} is blocked. Unblock?</string>
+    <string name="creator_blocked">[{channelName}] blocked, reload feeds to remove already loaded items</string>
+    <string name="creator_unblocked">[{channelName}] unblocked</string>
+    <string name="blocked_creators">Blocked Creators</string>
+    <string name="blocked_creators_description">View and unblock creators hidden everywhere</string>
+    <string name="no_blocked_creators">No blocked creators</string>
+    <string name="creators_unblocked">Unblocked {count} creator(s)</string>
     <string name="play_feed_as_queue">Play Feed as Queue</string>
     <string name="play_entire_feed">Play entire feed</string>
     <string name="queued">Queued</string>

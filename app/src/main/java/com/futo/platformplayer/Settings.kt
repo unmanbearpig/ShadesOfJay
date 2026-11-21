@@ -241,6 +241,14 @@ class Settings : FragmentedStorageFileJson() {
         var progressBar: Boolean = true;
 
 
+        @FormField(R.string.blocked_creators, FieldForm.BUTTON, R.string.blocked_creators_description, 7)
+        @FormFieldButton(R.drawable.ic_block)
+        fun manageBlockedCreators() {
+            StateApp.instance.activity?.let {
+                UIDialogs.showBlockedCreatorsDialog(it);
+            }
+        }
+
         @FormField(R.string.clear_hidden, FieldForm.BUTTON, R.string.clear_hidden_description, 8)
         @FormFieldButton(R.drawable.ic_visibility_off)
         fun clearHidden() {

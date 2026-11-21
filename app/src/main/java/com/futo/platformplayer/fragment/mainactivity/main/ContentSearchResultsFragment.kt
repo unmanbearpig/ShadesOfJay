@@ -253,7 +253,7 @@ class ContentSearchResultsFragment : MainFragment() {
 
         override fun filterResults(results: List<IPlatformContent>): List<IPlatformContent> {
             if(Settings.instance.search.hidefromSearch)
-                return super.filterResults(results.filter { !StateMeta.instance.isVideoHidden(it.url) && !StateMeta.instance.isCreatorHidden(it.author.url) });
+                return super.filterResults(results.filter { !StateMeta.instance.isVideoHidden(it.url) });
             return super.filterResults(results)
         }
 

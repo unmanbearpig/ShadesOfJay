@@ -7,6 +7,7 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.futo.platformplayer.api.media.models.PlatformAuthorLink
 import com.futo.platformplayer.api.media.structures.*
+import com.futo.platformplayer.states.StateMeta
 import com.futo.platformplayer.views.FeedStyle
 import com.futo.platformplayer.views.adapters.*
 import com.futo.platformplayer.views.adapters.viewholders.CreatorViewHolder
@@ -15,6 +16,10 @@ abstract class CreatorFeedView<TFragment> : FeedView<TFragment, PlatformAuthorLi
     override val feedStyle: FeedStyle = FeedStyle.THUMBNAIL; //R.layout.list_creator;
 
     constructor(fragment: TFragment, inflater: LayoutInflater) : super(fragment, inflater)
+
+    override fun filterResults(results: List<PlatformAuthorLink>): List<PlatformAuthorLink> {
+        return results.filter { !StateMeta.instance.isCreatorHidden(it) };
+    }
 
     override fun createAdapter(recyclerResults: RecyclerView, context: Context, dataset: ArrayList<PlatformAuthorLink>): InsertedViewAdapterWithLoader<CreatorViewHolder> {
         return InsertedViewAdapterWithLoader(context, arrayListOf(), arrayListOf(),

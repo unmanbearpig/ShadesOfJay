@@ -1250,12 +1250,12 @@ class UISlideOverlays {
                     SlideUpMenuItem(
                         container.context,
                         R.drawable.ic_visibility_off,
-                        container.context.getString(R.string.hide_creator_from_home),
-                        "",
+                        container.context.getString(R.string.block_creator),
+                        container.context.getString(R.string.block_creator_description),
                         tag = "hide_creator",
                         call = {
-                            StateMeta.instance.addHiddenCreator(video.author.url);
-                            UIDialogs.toast(container.context, "[${video.author.name}] hidden, you may need to reload home");
+                            StateMeta.instance.addHiddenCreator(video.author);
+                            UIDialogs.toast(container.context, container.context.getString(R.string.creator_blocked).replace("{channelName}", video.author.name));
                         }))
                         + actions).filterNotNull()
             ));

@@ -3612,7 +3612,7 @@ class VideoDetailView : ConstraintLayout {
             }
         }
     })
-        .success { setRecommendations(it?.getResults()?.filter { it is IPlatformVideo }?.map { it as IPlatformVideo }, "No recommendations found") }
+        .success { setRecommendations(it?.getResults()?.filter { it is IPlatformVideo && !StateMeta.instance.isContentFromHiddenCreator(it) }?.map { it as IPlatformVideo }, "No recommendations found") }
         .exception<Throwable> {
             setRecommendations(null, it.message)
             Logger.w(TAG, "Failed to load recommendations.", it);
