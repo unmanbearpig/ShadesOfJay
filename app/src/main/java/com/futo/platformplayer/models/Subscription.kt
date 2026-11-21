@@ -24,6 +24,9 @@ class Subscription {
     var doFetchStreams: Boolean = true;
     var doFetchVideos: Boolean = true;
     var doFetchPosts: Boolean = false;
+    //When true, the channel is never fetched during feed refreshes (manual or background).
+    //Its cached content stays in the feed and it stays in the subscription bar.
+    var excludeFromRefresh: Boolean = false;
 
     //Last found content
     @kotlinx.serialization.Serializable(with = OffsetDateTimeSerializer::class)

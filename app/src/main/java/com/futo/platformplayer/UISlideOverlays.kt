@@ -134,6 +134,7 @@ class UISlideOverlays {
             val originalStream = subscription.doFetchStreams;
             val originalVideo = subscription.doFetchVideos;
             val originalPosts = subscription.doFetchPosts;
+            val originalExcludeFromRefresh = subscription.excludeFromRefresh;
 
             val menu = SlideUpMenuOverlay(
                 container.context,
@@ -226,6 +227,19 @@ class UISlideOverlays {
                                     "Depending on the platform you might not need to enable a type for it to be available.",
                                     -1, listOf()
                                 ),
+                                SlideUpMenuItem(
+                                    container.context,
+                                    R.drawable.ic_pause,
+                                    "Don't refresh",
+                                    "Skip on feed refresh and background updates, cached content and the subscription bar are kept",
+                                    tag = "excludeFromRefresh",
+                                    call = {
+                                        subscription.excludeFromRefresh =
+                                            menu?.selectOption(null, "excludeFromRefresh", true, true)
+                                                ?: subscription.excludeFromRefresh;
+                                    },
+                                    invokeParent = false
+                                ),
                                 if (capabilities.hasType(ResultCapabilities.TYPE_LIVE)) SlideUpMenuItem(
                                     container.context,
                                     R.drawable.ic_live_tv,
@@ -314,6 +328,8 @@ class UISlideOverlays {
                             menu.selectOption(null, "fetchVideos", true, true);
                         if (subscription.doFetchPosts)
                             menu.selectOption(null, "fetchPosts", true, true);
+                        if (subscription.excludeFromRefresh)
+                            menu.selectOption(null, "excludeFromRefresh", true, true);
 
                         menu.onOK.subscribe {
                             subscription.save();
@@ -361,6 +377,7 @@ class UISlideOverlays {
                             subscription.doFetchStreams = originalStream;
                             subscription.doFetchVideos = originalVideo;
                             subscription.doFetchPosts = originalPosts;
+                            subscription.excludeFromRefresh = originalExcludeFromRefresh;
                         };
 
                         menu.setOk("Save");

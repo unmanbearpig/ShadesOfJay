@@ -34,6 +34,12 @@ class SmartSubscriptionAlgorithm(
                     val client = pair.value!! as JSClient;
                     val capabilities = client.getChannelCapabilities();
 
+                    if(sub.excludeFromRefresh) {
+                        val cacheType = if(capabilities.hasType(ResultCapabilities.TYPE_MIXED) || capabilities.types.isEmpty())
+                            ResultCapabilities.TYPE_MIXED else ResultCapabilities.TYPE_VIDEOS;
+                        return@innerFlatMap listOf(SubscriptionTask(client, sub, url, cacheType, true));
+                    }
+
                     if(capabilities.hasType(ResultCapabilities.TYPE_MIXED) || capabilities.types.isEmpty())
                         return@innerFlatMap listOf(SubscriptionTask(client, sub, pair.key, ResultCapabilities.TYPE_MIXED));
                     else if(capabilities.hasType(ResultCapabilities.TYPE_SUBSCRIPTIONS))
@@ -80,7 +86,12 @@ class SmartSubscriptionAlgorithm(
                     if (!task.fromCache && fetchTasks.size < limit) {
                         fetchTasks.add(task);
                     } else {
-                        if(peekTasks.size < 100 &&
+                        if(task.sub.excludeFromRefresh) {
+                            //Never peek (network) excluded channels, serve cache only
+                            task.fromCache = true;
+                            cacheTasks.add(task);
+                        }
+                        else if(peekTasks.size < 100 &&
                                 Settings.instance.subscriptions.peekChannelContents &&
                                 (task.sub.lastPeekVideo.year < 1971 || task.sub.lastPeekVideo < task.sub.lastVideoUpdate) &&
                                 task.client.capabilities.hasPeekChannelContents &&
