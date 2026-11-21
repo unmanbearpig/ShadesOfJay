@@ -590,7 +590,7 @@ class StatePlatform {
     fun searchSuggestions(query: String): Array<String> {
         Logger.i(TAG, "Platform - searchSuggestions");
         //TODO: hasSearchSuggestions
-        return getEnabledClients().firstOrNull()?.searchSuggestions(query) ?: arrayOf();
+        return getEnabledClients().firstOrNull { if (it is JSClient) it.enableInSearch else true }?.searchSuggestions(query) ?: arrayOf();
     }
 
     fun search(query: String, type: String? = null, sort: String? = null, filters: Map<String, List<String>> = mapOf(), clientIds: List<String>? = null): IPager<IPlatformContent> {
@@ -750,7 +750,7 @@ class StatePlatform {
     fun searchChannels(query: String): IPager<PlatformAuthorLink> {
         Logger.i(TAG, "Platform - searchChannels");
         val pagers = mutableMapOf<IPager<PlatformAuthorLink>, Float>();
-        getSortedEnabledClient().parallelStream().forEach {
+        getSortedEnabledClient().filter { if (it is JSClient) it.enableInSearch else true }.parallelStream().forEach {
             try {
                 if (it.capabilities.hasChannelSearch)
                     pagers.put(it.searchChannels(query), 1f);
@@ -771,7 +771,7 @@ class StatePlatform {
     fun searchChannelsAsContent(query: String): IPager<IPlatformContent> {
         Logger.i(TAG, "Platform - searchChannels");
         val pagers = mutableMapOf<IPager<IPlatformContent>, Float>();
-        getSortedEnabledClient().parallelStream().forEach {
+        getSortedEnabledClient().filter { if (it is JSClient) it.enableInSearch else true }.parallelStream().forEach {
             try {
                 if (it.capabilities.hasChannelSearch)
                     pagers.put(it.searchChannelsAsContent(query), 1f);
