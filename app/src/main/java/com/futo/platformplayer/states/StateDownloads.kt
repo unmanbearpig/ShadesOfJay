@@ -530,6 +530,87 @@ class StateDownloads {
             }
     }
 
+    /**
+     * Imports muxed video files named `<youtubeVideoId>.mp4|mkv|webm` from a user-picked folder as regular downloads.
+     * Metadata is fetched from the source, each file is moved into app storage (the original is deleted after a
+     * successful copy) so the import needs little extra space.
+     */
+    fun importDownloadsFromDirectory(context: Context) {
+        if(context !is IWithResultLauncher)
+            return;
+        StateApp.instance.requestDirectoryAccess(context, "Import Downloads", "Folder with <videoId>.mp4 files to import as downloads", null) { uri ->
+            if (uri == null)
+                return@requestDirectoryAccess;
+            val root = DocumentFile.fromTreeUri(context, uri) ?: return@requestDirectoryAccess;
+
+            UIDialogs.showDialogProgress(context) { dialog ->
+                StateApp.instance.scopeOrNull?.launch(Dispatchers.IO) {
+                    val idPattern = Regex("^([A-Za-z0-9_-]{11})\\.(mp4|mkv|webm)$");
+                    val files = root.listFiles().filter { it.isFile && it.name?.let { n -> idPattern.matches(n) } == true }
+                        .sortedBy { it.name };
+                    var imported = 0;
+                    var skipped = 0;
+                    val failed = arrayListOf<String>();
+                    for ((index, file) in files.withIndex()) {
+                        val name = file.name ?: continue;
+                        val match = idPattern.find(name) ?: continue;
+                        val videoId = match.groupValues[1];
+                        val ext = match.groupValues[2];
+                        withContext(Dispatchers.Main) {
+                            dialog.setText("Importing downloads (${index + 1}/${files.size})\n${name}");
+                            dialog.setProgress(index.toFloat() / files.size.coerceAtLeast(1));
+                        }
+                        try {
+                            val details = StatePlatform.instance.getContentDetails("https://www.youtube.com/watch?v=${videoId}").await();
+                            if (details !is IPlatformVideoDetails)
+                                throw IllegalStateException("Not a video");
+                            if (isDownloaded(details.id)) {
+                                skipped++;
+                                continue;
+                            }
+
+                            val target = File(_downloadsDirectory, "imported_${videoId}_${System.currentTimeMillis()}.${ext}");
+                            context.contentResolver.openInputStream(file.uri).use { input ->
+                                if (input == null) throw IllegalStateException("Cannot open ${name}");
+                                target.outputStream().use { output -> input.copyTo(output, 1024 * 1024) };
+                            }
+                            if (target.length() != file.length())
+                                throw IllegalStateException("Size mismatch after copy");
+
+                            var width = 0; var height = 0; var bitrate = 0;
+                            try {
+                                val retriever = android.media.MediaMetadataRetriever();
+                                retriever.setDataSource(target.absolutePath);
+                                width = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0;
+                                height = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0;
+                                bitrate = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull() ?: 0;
+                                retriever.release();
+                            } catch (ex: Throwable) {
+                                Logger.w(TAG, "Failed to read metadata of imported ${name}", ex);
+                            }
+                            val container = when (ext) { "mkv" -> "video/x-matroska"; "webm" -> "video/webm"; else -> "video/mp4" };
+                            val local = VideoLocal(details, listOf());
+                            local.videoSource.add(LocalVideoSource("${height}p (imported)", target.absolutePath, target.length(), width, height, details.duration, container, "", bitrate));
+                            updateCachedVideo(local);
+                            file.delete();
+                            imported++;
+                        } catch (ex: Throwable) {
+                            Logger.e(TAG, "Failed to import ${name}", ex);
+                            failed.add(name);
+                        }
+                    }
+                    withContext(Dispatchers.Main) {
+                        dialog.setProgress(1f);
+                        dialog.dismiss();
+                        UIDialogs.appToast("Imported ${imported} downloads" +
+                            (if (skipped > 0) ", ${skipped} already downloaded" else "") +
+                            (if (failed.isNotEmpty()) ", ${failed.size} failed" else ""));
+                    }
+                };
+            }
+        }
+    }
+
     fun export(context: Context, videoLocal: VideoLocal, videoSource: LocalVideoSource?, audioSource: LocalAudioSource?, subtitleSource: LocalSubtitleSource?) {
         var lastNotifyTime = -1L;
 

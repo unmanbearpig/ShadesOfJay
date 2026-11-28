@@ -1335,4 +1335,6 @@
     <string name="channel_filter_showing_all">Showing everything, filters not applied</string>
     <string name="edit">Edit</string>
     <string name="title_filters_saved">Title filters saved, the subscriptions feed updates on next load</string>
+    <string name="import_downloads">Import downloads from folder</string>
+    <string name="import_downloads_description">Turns video files named by YouTube id (e.g. dQw4w9WgXcQ.mp4) into downloads; files are moved into the app</string>
 </resources>

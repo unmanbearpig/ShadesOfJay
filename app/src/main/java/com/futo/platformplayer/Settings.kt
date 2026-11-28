@@ -23,6 +23,7 @@ import com.futo.platformplayer.serializers.OffsetDateTimeSerializer
 import com.futo.platformplayer.states.StateAnnouncement
 import com.futo.platformplayer.states.StateApp
 import com.futo.platformplayer.states.StateBackup
+import com.futo.platformplayer.states.StateDownloads
 import com.futo.platformplayer.states.StateCache
 import com.futo.platformplayer.states.StateMeta
 import com.futo.platformplayer.states.StatePayment
@@ -707,6 +708,12 @@ class Settings : FragmentedStorageFileJson() {
         var byteRangeConcurrency: Int = 3;
         fun getByteRangeThreadCount(): Int {
             return threadIndexToCount(byteRangeConcurrency);
+        }
+
+        @FormField(R.string.import_downloads, FieldForm.BUTTON, R.string.import_downloads_description, 6)
+        @FormFieldButton(R.drawable.ic_download)
+        fun importDownloads() {
+            StateApp.instance.activity?.let { StateDownloads.instance.importDownloadsFromDirectory(it) };
         }
     }
 
