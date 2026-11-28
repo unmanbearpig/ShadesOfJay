@@ -9,11 +9,13 @@ import com.futo.platformplayer.api.media.models.contents.IPlatformContent
 import com.futo.platformplayer.api.media.platforms.js.JSClient
 import com.futo.platformplayer.api.media.structures.*
 import com.futo.platformplayer.api.media.structures.ReusablePager.Companion.asReusable
+import com.futo.platformplayer.constructs.Event1
 import com.futo.platformplayer.constructs.Event2
 import com.futo.platformplayer.constructs.Event3
 import com.futo.platformplayer.functional.CentralizedFeed
 import com.futo.platformplayer.logging.Logger
 import com.futo.platformplayer.models.ImportCache
+import com.futo.platformplayer.models.ChannelContentFilters
 import com.futo.platformplayer.models.Subscription
 import com.futo.platformplayer.models.SubscriptionGroup
 import com.futo.platformplayer.stores.FragmentedStorage
@@ -67,6 +69,8 @@ class StateSubscriptions {
     val onFeedProgress = Event3<String?, Int, Int>();
 
     val onSubscriptionsChanged = Event2<List<Subscription>, Boolean>();
+    //Emitted after a subscription's title filters were edited and saved.
+    val onContentFiltersChanged = Event1<Subscription>();
 
     private val _subsExchangeServer = "https://exchange.grayjay.app/";
     private val _subscriptionKey = FragmentedStorage.get<StringStorage>("sub_exchange_key");
@@ -247,6 +251,10 @@ class StateSubscriptions {
     }
     fun getSubscriptions(): List<Subscription> {
         return _subscriptions.getItems();
+    }
+    /** Title filters of all subscriptions, used to hide content from the subscriptions feed. */
+    fun getContentFilters(): ChannelContentFilters {
+        return ChannelContentFilters.of(_subscriptions.getItems());
     }
     fun getSubscriptionRemovals(): Map<String, Long> {
         return _subscriptionsRemoved.all();

@@ -1,0 +1,269 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/gray_1d"
+    android:paddingTop="16dp"
+    android:paddingStart="16dp"
+    android:paddingEnd="16dp"
+    android:paddingBottom="8dp">
+
+    <TextView
+        android:id="@+id/text_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/title_filters"
+        android:textSize="16dp"
+        android:textColor="@color/white"
+        android:fontFamily="@font/inter_semibold" />
+
+    <TextView
+        android:id="@+id/text_channel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textSize="12dp"
+        android:textColor="@color/gray_ac"
+        android:fontFamily="@font/inter_regular"
+        android:singleLine="true"
+        android:ellipsize="end" />
+
+    <!-- Rule list -->
+    <LinearLayout
+        android:id="@+id/pane_list"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:layout_marginTop="8dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/title_filters_description"
+            android:textSize="12dp"
+            android:textColor="@color/gray_8c"
+            android:fontFamily="@font/inter_regular" />
+
+        <ScrollView
+            android:id="@+id/scroll_rules"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp">
+
+            <LinearLayout
+                android:id="@+id/container_rules"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </ScrollView>
+
+        <TextView
+            android:id="@+id/text_no_rules"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/no_title_filters"
+            android:textSize="13dp"
+            android:textColor="@color/gray_ac"
+            android:fontFamily="@font/inter_regular"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp" />
+
+        <TextView
+            android:id="@+id/button_add"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/add_title_filter"
+            android:textSize="14dp"
+            android:textColor="@color/colorPrimary"
+            android:fontFamily="@font/inter_medium"
+            android:paddingTop="10dp"
+            android:paddingBottom="10dp"
+            android:paddingEnd="16dp"
+            android:background="?android:attr/selectableItemBackground" />
+    </LinearLayout>
+
+    <!-- Rule editor -->
+    <LinearLayout
+        android:id="@+id/pane_edit"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:layout_marginTop="8dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/button_mode_blacklist"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="@string/filter_mode_blacklist"
+                android:textSize="13dp"
+                android:textColor="@color/white"
+                android:fontFamily="@font/inter_medium"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
+                android:layout_marginEnd="4dp" />
+
+            <TextView
+                android:id="@+id/button_mode_whitelist"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="@string/filter_mode_whitelist"
+                android:textSize="13dp"
+                android:textColor="@color/white"
+                android:fontFamily="@font/inter_medium"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
+                android:layout_marginStart="4dp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/text_mode_description"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="12dp"
+            android:textColor="@color/gray_8c"
+            android:fontFamily="@font/inter_regular"
+            android:layout_marginTop="6dp" />
+
+        <EditText
+            android:id="@+id/edit_pattern"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:singleLine="true"
+            android:inputType="text|textNoSuggestions"
+            android:imeOptions="actionDone"
+            android:typeface="monospace"
+            android:hint="@string/filter_pattern_hint"
+            android:layout_marginTop="4dp" />
+
+        <CheckBox
+            android:id="@+id/check_case_sensitive"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/case_sensitive"
+            android:textSize="13dp"
+            android:textColor="@color/gray_c3"
+            android:fontFamily="@font/inter_regular" />
+
+        <TextView
+            android:id="@+id/text_error"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/inter_regular"
+            android:textSize="12dp"
+            android:textColor="@color/pastel_red"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <!-- Preview -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/gray_36"
+        android:layout_marginTop="8dp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/text_preview_summary"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="wrap_content"
+            android:textSize="13dp"
+            android:textColor="@color/white"
+            android:fontFamily="@font/inter_medium" />
+
+        <CheckBox
+            android:id="@+id/check_preview_only"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textSize="12dp"
+            android:textColor="@color/gray_c3"
+            android:fontFamily="@font/inter_regular" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/text_preview_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textSize="12dp"
+        android:textColor="@color/gray_8c"
+        android:fontFamily="@font/inter_regular" />
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/recycler_preview"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:layout_marginTop="4dp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginTop="8dp">
+
+        <Button
+            android:id="@+id/button_delete"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/delete"
+            android:textSize="14dp"
+            android:fontFamily="@font/inter_regular"
+            android:textColor="@color/pastel_red"
+            android:background="@color/transparent"
+            android:visibility="gone" />
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1" />
+
+        <Button
+            android:id="@+id/button_cancel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/cancel"
+            android:layout_marginEnd="16dp"
+            android:textSize="14dp"
+            android:fontFamily="@font/inter_regular"
+            android:textColor="@color/colorPrimary"
+            android:background="@color/transparent" />
+
+        <LinearLayout
+            android:id="@+id/button_confirm"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/background_button_primary"
+            android:clickable="true">
+
+            <TextView
+                android:id="@+id/text_confirm"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/save"
+                android:textSize="14dp"
+                android:textColor="@color/white"
+                android:fontFamily="@font/inter_regular"
+                android:paddingTop="10dp"
+                android:paddingBottom="10dp"
+                android:paddingStart="28dp"
+                android:paddingEnd="28dp" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

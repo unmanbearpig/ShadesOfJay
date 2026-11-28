@@ -4,8 +4,12 @@ import android.content.res.Configuration
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
+import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
@@ -31,8 +35,10 @@ import com.futo.platformplayer.dp
 import com.futo.platformplayer.engine.exceptions.PluginException
 import com.futo.platformplayer.engine.exceptions.ScriptCaptchaRequiredException
 import com.futo.platformplayer.exceptions.ChannelException
+import com.futo.platformplayer.dialogs.ContentFiltersDialog
 import com.futo.platformplayer.fragment.mainactivity.main.FeedView
 import com.futo.platformplayer.logging.Logger
+import com.futo.platformplayer.models.ContentFilter
 import com.futo.platformplayer.states.StateCache
 import com.futo.platformplayer.states.StatePlatform
 import com.futo.platformplayer.states.StatePlugins
@@ -55,6 +61,15 @@ class ChannelContentsFragment(private val subType: String? = null) : Fragment(),
     private var _cache: FeedView.ItemCache<IPlatformContent>? = null;
     private var _channel: IPlatformChannel? = null;
     private var _results: ArrayList<IPlatformContent> = arrayListOf();
+    //Everything loaded from the pager; _results is this list with title filters applied (unless _showAll).
+    private val _allResults: ArrayList<IPlatformContent> = arrayListOf();
+    private var _contentFilter: ContentFilter? = null;
+    private var _showAll = false;
+    private var _autoLoadedPages = 0;
+    private var _filterBar: LinearLayout? = null;
+    private var _filterBarText: TextView? = null;
+    private var _filterBarFiltered: TextView? = null;
+    private var _filterBarAll: TextView? = null;
     private var _adapterResults: InsertedViewAdapterWithLoader<ContentPreviewViewHolder>? = null;
     private var _query: String? = null
     private var _searchView: SearchView? = null
@@ -122,8 +137,13 @@ class ChannelContentsFragment(private val subType: String? = null) : Fragment(),
         setLoading(false);
         val posBefore = _results.size;
         //val toAdd = it.filter { it is IPlatformVideo }.map { it as IPlatformVideo }
-        _results.addAll(it);
-        _adapterResults?.let { adapterVideo -> adapterVideo.notifyItemRangeInserted(adapterVideo.childToParentPosition(posBefore), it.size); };
+        _allResults.addAll(it);
+        val toAdd = applyFilter(it);
+        _results.addAll(toAdd);
+        _adapterResults?.let { adapterVideo -> adapterVideo.notifyItemRangeInserted(adapterVideo.childToParentPosition(posBefore), toAdd.size); };
+        updateFilterBar();
+        if (toAdd.size < it.size) _autoLoadedPages++ else _autoLoadedPages = 0;
+        loadMoreIfFilteredTooMuch();
     }.exception<Throwable> {
         Logger.w(TAG, "Failed to load next page.", it);
         UIDialogs.showGeneralRetryErrorDialog(requireContext(), it.message ?: "", it, { loadNextPage() });
@@ -158,8 +178,12 @@ class ChannelContentsFragment(private val subType: String? = null) : Fragment(),
 
         _query = null
         _channel = channel;
+        _showAll = false;
+        _contentFilter = getSubscriptionFilter();
         updateSearchViewVisibility()
         _results.clear();
+        _allResults.clear();
+        updateFilterBar();
         _adapterResults?.notifyDataSetChanged();
 
         loadInitial();
@@ -180,6 +204,7 @@ class ChannelContentsFragment(private val subType: String? = null) : Fragment(),
         _query = query
         _taskLoadVideos.cancel()
         _results.clear()
+        _allResults.clear()
         _adapterResults?.notifyDataSetChanged()
         loadInitial()
     }
@@ -197,8 +222,19 @@ class ChannelContentsFragment(private val subType: String? = null) : Fragment(),
         }
         _searchView = searchView
         updateSearchViewVisibility()
+        val filterBar = createFilterBar();
+        _filterBar = filterBar;
+        updateFilterBar();
+        StateSubscriptions.instance.onContentFiltersChanged.subscribe(this) { sub ->
+            val channel = _channel ?: return@subscribe;
+            if (!sub.isChannel(channel.url)) return@subscribe;
+            lifecycleScope.launch(Dispatchers.Main) {
+                _contentFilter = sub.getContentFilter();
+                rebuildFilteredResults();
+            }
+        };
 
-        _adapterResults = PreviewContentListAdapter(lifecycleScope, view.context, FeedStyle.THUMBNAIL, _results, null, Settings.instance.channel.progressBar, viewsToPrepend = arrayListOf(searchView)).apply {
+        _adapterResults = PreviewContentListAdapter(lifecycleScope, view.context, FeedStyle.THUMBNAIL, _results, null, Settings.instance.channel.progressBar, viewsToPrepend = arrayListOf(searchView, filterBar)).apply {
             this.onContentUrlClicked.subscribe(this@ChannelContentsFragment.onContentUrlClicked::emit);
             this.onUrlClicked.subscribe(this@ChannelContentsFragment.onUrlClicked::emit);
             this.onContentClicked.subscribe { content, num ->
@@ -229,6 +265,11 @@ class ChannelContentsFragment(private val subType: String? = null) : Fragment(),
         _pager = null;
         _query = null
         _searchView = null
+        _filterBar = null
+        _filterBarText = null
+        _filterBarFiltered = null
+        _filterBarAll = null
+        StateSubscriptions.instance.onContentFiltersChanged.remove(this);
 
         _taskLoadVideos.cancel();
         _nextPageHandler.cancel();
@@ -327,6 +368,9 @@ class ChannelContentsFragment(private val subType: String? = null) : Fragment(),
 
 
                 lifecycleScope.launch(Dispatchers.Main) {
+                    val allIndex = _allResults.indexOfFirst { it == oldItem };
+                    if (allIndex >= 0)
+                        _allResults[allIndex] = newItem as IPlatformContent;
                     val toReplaceIndex = _results.indexOfFirst { it == oldItem };
                     if (toReplaceIndex >= 0) {
                         _results[toReplaceIndex] = newItem as IPlatformContent;
@@ -343,11 +387,109 @@ class ChannelContentsFragment(private val subType: String? = null) : Fragment(),
         processPagerExceptions(pager);
 
         _results.clear();
+        _allResults.clear();
         val toAdd = pager.getResults();
-        _results.addAll(toAdd);
+        _allResults.addAll(toAdd);
+        _results.addAll(applyFilter(toAdd));
         //insertPagerResults(toAdd, true);
         _adapterResults?.notifyDataSetChanged();
         _recyclerResults?.scrollToPosition(0);
+        _autoLoadedPages = 0;
+        updateFilterBar();
+        loadMoreIfFilteredTooMuch();
+    }
+
+    private fun getSubscriptionFilter(): ContentFilter? {
+        val channel = _channel ?: return null;
+        return StateSubscriptions.instance.getSubscription(channel.url)?.getContentFilter();
+    }
+
+    private fun applyFilter(items: List<IPlatformContent>): List<IPlatformContent> {
+        val filter = _contentFilter ?: return items;
+        if (_showAll) return items;
+        return items.filter { filter.isAllowed(it.name) };
+    }
+
+    private fun rebuildFilteredResults() {
+        _results.clear();
+        _results.addAll(applyFilter(_allResults));
+        _adapterResults?.notifyDataSetChanged();
+        _autoLoadedPages = 0;
+        updateFilterBar();
+        loadMoreIfFilteredTooMuch();
+    }
+
+    //When filters hide most of a page the list can end up too short to scroll, so fetch more pages (bounded).
+    private fun loadMoreIfFilteredTooMuch() {
+        if (_showAll || _contentFilter == null || _loading) return;
+        if (_results.size >= 12 || _autoLoadedPages >= 5) return;
+        if (_results.size == _allResults.size) return;
+        loadNextPage();
+    }
+
+    private fun setShowAll(showAll: Boolean) {
+        if (_showAll == showAll) return;
+        _showAll = showAll;
+        rebuildFilteredResults();
+        _recyclerResults?.scrollToPosition(0);
+    }
+
+    private fun createFilterBar(): LinearLayout {
+        val ctx = requireContext();
+        val res = ctx.resources;
+        fun pill(textRes: Int, onClick: () -> Unit) = TextView(ctx).apply {
+            text = ctx.getString(textRes);
+            textSize = 12f;
+            setTextColor(ContextCompat.getColor(ctx, R.color.white));
+            setPadding(12.dp(res), 5.dp(res), 12.dp(res), 5.dp(res));
+            setOnClickListener { onClick() };
+        };
+        val bar = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL;
+            gravity = Gravity.CENTER_VERTICAL;
+            setPadding(12.dp(res), 6.dp(res), 8.dp(res), 6.dp(res));
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        };
+        val text = TextView(ctx).apply {
+            textSize = 12f;
+            setTextColor(ContextCompat.getColor(ctx, R.color.gray_ac));
+            maxLines = 2;
+        };
+        val filtered = pill(R.string.channel_filter_filtered) { setShowAll(false) };
+        val all = pill(R.string.channel_filter_all) { setShowAll(true) };
+        val edit = TextView(ctx).apply {
+            text = ctx.getString(R.string.edit);
+            textSize = 12f;
+            setTextColor(ContextCompat.getColor(ctx, R.color.colorPrimary));
+            setPadding(12.dp(res), 5.dp(res), 4.dp(res), 5.dp(res));
+            setOnClickListener {
+                val channel = _channel ?: return@setOnClickListener;
+                val sub = StateSubscriptions.instance.getSubscription(channel.url) ?: return@setOnClickListener;
+                ContentFiltersDialog(ctx, sub, ArrayList(_allResults)).show();
+            };
+        };
+        bar.addView(text, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        bar.addView(filtered, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = 4.dp(res) });
+        bar.addView(all);
+        bar.addView(edit);
+        _filterBarText = text;
+        _filterBarFiltered = filtered;
+        _filterBarAll = all;
+        return bar;
+    }
+
+    private fun updateFilterBar() {
+        val bar = _filterBar ?: return;
+        if (_contentFilter == null) {
+            bar.visibility = View.GONE;
+            return;
+        }
+        bar.visibility = View.VISIBLE;
+        val ctx = bar.context;
+        _filterBarFiltered?.setBackgroundResource(if (!_showAll) R.drawable.background_pill_toggled else R.drawable.background_pill_untoggled);
+        _filterBarAll?.setBackgroundResource(if (_showAll) R.drawable.background_pill_toggled else R.drawable.background_pill_untoggled);
+        _filterBarText?.text = if (_showAll) ctx.getString(R.string.channel_filter_showing_all)
+            else ctx.getString(R.string.channel_filter_hidden_count).replace("{count}", (_allResults.size - _results.size).toString());
     }
 
     private fun loadInitial() {

@@ -318,6 +318,7 @@ class TvSubscriptionsFragment : Fragment() {
         withContext(Dispatchers.IO) {
             val incoming = linkedMapOf<String, IPlatformVideo>()
             val preferences = filters
+            val channelFilters = subscriptions.contentFilters()
             var initial = first
             var pages = 0
             do {
@@ -325,7 +326,9 @@ class TvSubscriptionsFragment : Fragment() {
                 if (!initial) {
                     if (current is IAsyncPager<*>) current.nextPageAsync() else current.nextPage()
                 }
-                current.getResults().filterIsInstance<IPlatformVideo>().forEach { incoming[it.url] = it }
+                current.getResults().filterIsInstance<IPlatformVideo>()
+                    .filter { channelFilters.isAllowed(it) }
+                    .forEach { incoming[it.url] = it }
                 initial = false
                 pages++
             } while (current.hasMorePages() &&

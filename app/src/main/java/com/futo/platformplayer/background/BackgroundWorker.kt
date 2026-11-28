@@ -106,7 +106,7 @@ class BackgroundWorker(private val appContext: Context, private val workerParams
                 synchronized(newSubChanges) {
                     if(!newSubChanges.contains(sub)) {
                         newSubChanges.add(sub);
-                        if(sub.doNotifications) {
+                        if(sub.doNotifications && sub.getContentFilter()?.isAllowed(content.name) != false) {
                             if(content.datetime != null) {
                                 if(content.datetime!! <= now.plusMinutes(StateNotifications.instance.plannedWarningMinutesEarly) && content.datetime!! > threeDays)
                                     contentNotifs.add(Pair(sub, content));

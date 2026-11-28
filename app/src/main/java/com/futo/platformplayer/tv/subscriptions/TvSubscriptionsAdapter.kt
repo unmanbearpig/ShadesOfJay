@@ -1,5 +1,6 @@
 package com.futo.platformplayer.tv.subscriptions
 
+import com.futo.platformplayer.models.ChannelContentFilters
 import com.futo.platformplayer.Settings
 import com.futo.platformplayer.api.media.models.channels.SerializedChannel
 import com.futo.platformplayer.api.media.models.contents.ContentType
@@ -44,6 +45,9 @@ internal interface TvSubscriptionsAdapter {
 
     fun watched(video: IPlatformVideo): Boolean
 
+    /** Per-channel title filters; content they reject never enters the feed. */
+    fun contentFilters(): ChannelContentFilters = ChannelContentFilters(emptyMap())
+
     fun hasEnabledSources(): Boolean
 
     fun refreshOnOpen(changed: Boolean): Boolean
@@ -87,6 +91,8 @@ internal interface TvSubscriptionsAdapter {
 
                 override fun watched(video: IPlatformVideo) =
                     StateHistory.instance.isHistoryWatched(video.url, video.duration)
+
+                override fun contentFilters() = subscriptions.getContentFilters()
 
                 override fun hasEnabledSources() =
                     channels().any { StatePlatform.instance.hasEnabledChannelClient(it.url) }

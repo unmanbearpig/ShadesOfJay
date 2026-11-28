@@ -325,7 +325,11 @@ class SubscriptionsFeedFragment : MainFragment() {
         override fun filterResults(results: List<IPlatformContent>): List<IPlatformContent> {
             val nowSoon = OffsetDateTime.now().plusMinutes(5);
             val filterGroup = subGroup;
+            val channelFilters = StateSubscriptions.instance.getContentFilters();
             return TemporaryFixes.filterSubscriptionContent(super.filterResults(results)).filter {
+                if(!channelFilters.isAllowed(it))
+                    return@filter false;
+
                 val allowedContentType = fragment._filterSettings.allowContentTypes.contains(if(it.contentType == ContentType.NESTED_VIDEO || it.contentType == ContentType.LOCKED) ContentType.MEDIA else it.contentType);
 
                 if(it is IPlatformVideo && it.duration > 0 && !fragment._filterSettings.allowWatched && StateHistory.instance.isHistoryWatched(it.url, it.duration))

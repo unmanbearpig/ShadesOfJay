@@ -41,6 +41,7 @@ import com.futo.platformplayer.downloads.VideoLocal
 import com.futo.platformplayer.fragment.mainactivity.main.SubscriptionGroupFragment
 import com.futo.platformplayer.helpers.VideoHelper
 import com.futo.platformplayer.logging.Logger
+import com.futo.platformplayer.dialogs.ContentFiltersDialog
 import com.futo.platformplayer.models.ImageVariable
 import com.futo.platformplayer.models.Playlist
 import com.futo.platformplayer.models.Subscription
@@ -223,6 +224,21 @@ class UISlideOverlays {
                                         };
                                         return@SlideUpMenuRecycler adapter;
                                     } else null,
+                                SlideUpMenuItem(
+                                    container.context,
+                                    R.drawable.ic_filter_settings_25dp,
+                                    container.context.getString(R.string.title_filters),
+                                    if (subscription.contentFilters.isEmpty()) container.context.getString(R.string.title_filters_subscription_description)
+                                        else "${subscription.contentFilters.size} " + container.context.getString(R.string.filters).lowercase(),
+                                    tag = "contentFilters",
+                                    call = {
+                                        //Discard unsaved toggles, the filter dialog saves the subscription itself.
+                                        menu?.onCancel?.emit();
+                                        menu?.hide();
+                                        ContentFiltersDialog(container.context, subscription).show();
+                                    },
+                                    invokeParent = false
+                                ),
                                 SlideUpMenuGroup(
                                     container.context, "Fetch Settings",
                                     "Depending on the platform you might not need to enable a type for it to be available.",

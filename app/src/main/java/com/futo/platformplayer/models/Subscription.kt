@@ -27,6 +27,13 @@ class Subscription {
     //When true, the channel is never fetched during feed refreshes (manual or background).
     //Its cached content stays in the feed and it stays in the subscription bar.
     var excludeFromRefresh: Boolean = false;
+    //Regex title filters hiding content from the subscriptions feed (see ContentFilterRule).
+    //Always assign a new list when changing rules, the compiled filter is cached by list identity.
+    var contentFilters: List<ContentFilterRule> = listOf();
+    @kotlinx.serialization.Transient
+    private var _compiledFilterSource: List<ContentFilterRule>? = null;
+    @kotlinx.serialization.Transient
+    private var _compiledFilter: ContentFilter? = null;
 
     //Last found content
     @kotlinx.serialization.Serializable(with = OffsetDateTimeSerializer::class)
@@ -63,6 +70,16 @@ class Subscription {
         this.channel = channel;
         if(this.creationTime == OffsetDateTime.MIN)
             this.creationTime = OffsetDateTime.now();
+    }
+
+    /** Compiled [contentFilters], or null when this subscription has no usable rules. */
+    fun getContentFilter(): ContentFilter? = synchronized(this) {
+        val rules = contentFilters;
+        if (_compiledFilterSource !== rules) {
+            _compiledFilter = ContentFilter.of(rules);
+            _compiledFilterSource = rules;
+        }
+        _compiledFilter;
     }
 
     fun isChannel(url: String): Boolean {
