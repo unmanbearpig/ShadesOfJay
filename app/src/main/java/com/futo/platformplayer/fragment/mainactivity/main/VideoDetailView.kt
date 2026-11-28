@@ -882,7 +882,7 @@ class VideoDetailView : ConstraintLayout {
         };
 
         onClose.subscribe {
-            _artworkTarget?.let { Glide.with(context).clear(it) }
+            _artworkTarget?.let { Glide.with(context.applicationContext).clear(it) }
             _artworkTarget = null
             _player.setArtwork(null)
             checkAndRemoveWatchLater();
@@ -1230,7 +1230,7 @@ class VideoDetailView : ConstraintLayout {
     fun onDestroy() {
         Logger.i(TAG, "onDestroy");
         _destroyed = true;
-        _artworkTarget?.let { Glide.with(context).clear(it) }
+        _artworkTarget?.let { Glide.with(context.applicationContext).clear(it) }
         _artworkTarget = null
         _player.setArtwork(null)
         _taskLoadVideo.cancel();
@@ -1972,7 +1972,7 @@ class VideoDetailView : ConstraintLayout {
                     _player.switchToVideoMode()
                     isAudioOnlyUserAction = false;
                 } else {
-                    _artworkTarget?.let { Glide.with(context).clear(it) }
+                    _artworkTarget?.let { Glide.with(context.applicationContext).clear(it) }
                     _artworkTarget = null
 
                     val thumbnail = video.thumbnails.getHQThumbnail()
@@ -2204,6 +2204,8 @@ class VideoDetailView : ConstraintLayout {
     @androidx.annotation.OptIn(UnstableApi::class)
     private fun onSourceChanged(videoSource: IVideoSource?, audioSource: IAudioSource?, resume: Boolean){
         Logger.i(TAG, "onSourceChanged(videoSource=$videoSource, audioSource=$audioSource, resume=$resume)")
+        _lastVideoSource = videoSource;
+        _lastAudioSource = audioSource;
 
         if((videoSource == null || videoSource is LocalVideoSource) && (audioSource == null || audioSource is LocalAudioSource)) {
             Logger.i(TAG, "Time since last offline playback toast: " + (System.currentTimeMillis() - _lastOfflinePlaybackToastTime).toString())
