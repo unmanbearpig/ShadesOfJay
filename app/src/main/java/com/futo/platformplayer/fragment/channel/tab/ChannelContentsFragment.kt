@@ -450,7 +450,7 @@ class ChannelContentsFragment(private val subType: String? = null) : Fragment(),
             setPadding(12.dp(res), 6.dp(res), 8.dp(res), 6.dp(res));
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
         };
-        val text = TextView(ctx).apply {
+        val label = TextView(ctx).apply {
             textSize = 12f;
             setTextColor(ContextCompat.getColor(ctx, R.color.gray_ac));
             maxLines = 2;
@@ -468,11 +468,11 @@ class ChannelContentsFragment(private val subType: String? = null) : Fragment(),
                 ContentFiltersDialog(ctx, sub, ArrayList(_allResults)).show();
             };
         };
-        bar.addView(text, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        bar.addView(label, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         bar.addView(filtered, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = 4.dp(res) });
         bar.addView(all);
         bar.addView(edit);
-        _filterBarText = text;
+        _filterBarText = label;
         _filterBarFiltered = filtered;
         _filterBarAll = all;
         return bar;
