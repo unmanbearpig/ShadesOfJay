@@ -928,8 +928,10 @@ class Settings : FragmentedStorageFileJson() {
             }
         }
 
+        //Automatic update checks are disabled in this fork: upstream releases would replace it.
+        //Manual checks (Settings > Auto Update > Manual check) still work.
         fun isAutoUpdateEnabled(): Boolean {
-            return check == 0 && !BuildConfig.IS_PLAYSTORE_BUILD;
+            return false;
         }
 
         @FormField(R.string.manual_check, FieldForm.BUTTON, R.string.manually_check_for_updates, 3)

@@ -679,6 +679,8 @@ class StateApp {
             }
         } else {
             Logger.i(TAG, "AutoUpdate disabled");
+            //Drop the periodic check a previous install may have scheduled.
+            getWorkManager(context).cancelUniqueWork(UpdateCheckWorker.UNIQUE_WORK_NAME);
         }
 
         Logger.i(TAG, "MainApp Started: Initialize [Noisy]");
