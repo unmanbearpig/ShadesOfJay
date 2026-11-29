@@ -1299,9 +1299,9 @@
     <string name="import_from_file">Import from File</string>
     <string name="save_profile_to_file_for_sharing">Save profile to file for sharing</string>
     <string name="profile_saved_successfully">Profile saved successfully</string>
-    <string name="title_filters">Title filters</string>
-    <string name="title_filters_subscription_description">Hide videos from the subscriptions feed by title (regex)</string>
-    <string name="title_filters_description">Filters hide this channel\'s videos from the subscriptions feed and notifications by matching titles with regular expressions. \"Hide matching\" rules remove matches. If any \"Show only matching\" rule exists, only videos matching one of them are kept. The channel page can still show everything.</string>
+    <string name="title_filters">Feed filters</string>
+    <string name="title_filters_subscription_description">Hide videos from the subscriptions feed by title (regex) or length</string>
+    <string name="title_filters_description">Filters hide this channel\'s videos from the subscriptions feed and notifications by matching titles with regular expressions. \"Hide matching\" rules remove matches. If any \"Show only matching\" rule exists, only videos matching one of them are kept. Length limits hide videos shorter or longer than set. The channel page can still show everything.</string>
     <string name="no_title_filters">No filters yet</string>
     <string name="add_title_filter">+ Add filter</string>
     <string name="add_title_filter_title">Add filter</string>
@@ -1331,10 +1331,16 @@
     <string name="filter_shown">Shown</string>
     <string name="channel_filter_all">All</string>
     <string name="channel_filter_filtered">Filtered</string>
-    <string name="channel_filter_hidden_count">{count} hidden by title filters</string>
+    <string name="channel_filter_hidden_count">{count} hidden by feed filters</string>
     <string name="channel_filter_showing_all">Showing everything, filters not applied</string>
     <string name="edit">Edit</string>
-    <string name="title_filters_saved">Title filters saved, the subscriptions feed updates on next load</string>
+    <string name="title_filters_saved">Feed filters saved, the subscriptions feed updates on next load</string>
+    <string name="filter_length">Length</string>
+    <string name="filter_length_min_hint">Min</string>
+    <string name="filter_length_max_hint">Max</string>
+    <string name="filter_length_description">Minutes, or m:ss / h:mm:ss. Empty means no limit. Videos with unknown length are kept.</string>
+    <string name="filter_length_invalid">Invalid length, use minutes (e.g. 5) or m:ss / h:mm:ss</string>
+    <string name="filter_length_min_over_max">Min length is longer than max length</string>
     <string name="import_downloads">Import downloads from folder</string>
     <string name="import_downloads_description">Turns video files named by YouTube id (e.g. dQw4w9WgXcQ.mp4) into downloads; files are moved into the app</string>
 </resources>

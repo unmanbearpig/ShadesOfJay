@@ -228,8 +228,8 @@ class UISlideOverlays {
                                     container.context,
                                     R.drawable.ic_filter_settings_25dp,
                                     container.context.getString(R.string.title_filters),
-                                    if (subscription.contentFilters.isEmpty()) container.context.getString(R.string.title_filters_subscription_description)
-                                        else "${subscription.contentFilters.size} " + container.context.getString(R.string.filters).lowercase(),
+                                    if (subscription.contentFilterCount == 0) container.context.getString(R.string.title_filters_subscription_description)
+                                        else "${subscription.contentFilterCount} " + container.context.getString(R.string.filters).lowercase(),
                                     tag = "contentFilters",
                                     call = {
                                         //Discard unsaved toggles, the filter dialog saves the subscription itself.

@@ -30,8 +30,15 @@ class Subscription {
     //Regex title filters hiding content from the subscriptions feed (see ContentFilterRule).
     //Always assign a new list when changing rules, the compiled filter is cached by list identity.
     var contentFilters: List<ContentFilterRule> = listOf();
+    //Length limits in seconds hiding content from the subscriptions feed, 0 means no limit.
+    var minDurationSeconds: Long = 0;
+    var maxDurationSeconds: Long = 0;
     @kotlinx.serialization.Transient
     private var _compiledFilterSource: List<ContentFilterRule>? = null;
+    @kotlinx.serialization.Transient
+    private var _compiledFilterMin: Long = 0;
+    @kotlinx.serialization.Transient
+    private var _compiledFilterMax: Long = 0;
     @kotlinx.serialization.Transient
     private var _compiledFilter: ContentFilter? = null;
 
@@ -72,12 +79,20 @@ class Subscription {
             this.creationTime = OffsetDateTime.now();
     }
 
-    /** Compiled [contentFilters], or null when this subscription has no usable rules. */
+    /** Number of active filters: title rules plus each set length limit. */
+    val contentFilterCount: Int get() =
+        contentFilters.size + (if (minDurationSeconds > 0) 1 else 0) + (if (maxDurationSeconds > 0) 1 else 0);
+
+    /** Compiled [contentFilters] and length limits, or null when this subscription has no usable filter. */
     fun getContentFilter(): ContentFilter? = synchronized(this) {
         val rules = contentFilters;
-        if (_compiledFilterSource !== rules) {
-            _compiledFilter = ContentFilter.of(rules);
+        val min = minDurationSeconds;
+        val max = maxDurationSeconds;
+        if (_compiledFilterSource !== rules || _compiledFilterMin != min || _compiledFilterMax != max) {
+            _compiledFilter = ContentFilter.of(rules, min, max);
             _compiledFilterSource = rules;
+            _compiledFilterMin = min;
+            _compiledFilterMax = max;
         }
         _compiledFilter;
     }

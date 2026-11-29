@@ -51,7 +51,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Edits a subscription's regex title filters. Both the rule list and the rule editor preview
+ * Edits a subscription's regex title filters and length limits. Both the rule list and the rule editor preview
  * their effect live against the channel's cached and most recent videos.
  */
 class ContentFiltersDialog(
@@ -66,6 +66,9 @@ class ContentFiltersDialog(
 
     private val _rules: MutableList<ContentFilterRule> = subscription.contentFilters.toMutableList();
     private var _samples: List<IPlatformContent> = listOf();
+    //Parsed length limits in seconds (0 = none), null while the field holds an invalid value.
+    private var _minDuration: Long? = subscription.minDurationSeconds;
+    private var _maxDuration: Long? = subscription.maxDurationSeconds;
 
     //Editor state; _editingIndex is null in list mode and -1 for a new rule.
     private var _editingIndex: Int? = null;
@@ -79,6 +82,10 @@ class ContentFiltersDialog(
     private lateinit var _scrollRules: ScrollView;
     private lateinit var _containerRules: LinearLayout;
     private lateinit var _textNoRules: TextView;
+    private lateinit var _editMinDuration: EditText;
+    private lateinit var _editMaxDuration: EditText;
+    private lateinit var _textLengthCount: TextView;
+    private lateinit var _textLengthInfo: TextView;
     private lateinit var _buttonModeBlacklist: TextView;
     private lateinit var _buttonModeWhitelist: TextView;
     private lateinit var _textModeDescription: TextView;
@@ -103,6 +110,10 @@ class ContentFiltersDialog(
         _scrollRules = findViewById(R.id.scroll_rules);
         _containerRules = findViewById(R.id.container_rules);
         _textNoRules = findViewById(R.id.text_no_rules);
+        _editMinDuration = findViewById(R.id.edit_min_duration);
+        _editMaxDuration = findViewById(R.id.edit_max_duration);
+        _textLengthCount = findViewById(R.id.text_length_count);
+        _textLengthInfo = findViewById(R.id.text_length_info);
         _buttonModeBlacklist = findViewById(R.id.button_mode_blacklist);
         _buttonModeWhitelist = findViewById(R.id.button_mode_whitelist);
         _textModeDescription = findViewById(R.id.text_mode_description);
@@ -131,6 +142,15 @@ class ContentFiltersDialog(
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) { schedulePreview(150) }
         });
+        _editMinDuration.setText(ContentFilter.formatDuration(subscription.minDurationSeconds));
+        _editMaxDuration.setText(ContentFilter.formatDuration(subscription.maxDurationSeconds));
+        val lengthWatcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) { parseLengths(); schedulePreview(150) }
+        };
+        _editMinDuration.addTextChangedListener(lengthWatcher);
+        _editMaxDuration.addTextChangedListener(lengthWatcher);
         _checkPreviewOnly.setOnCheckedChangeListener { _, checked ->
             if (_editingIndex != null) _onlyMatches = checked else _onlyHidden = checked;
             schedulePreview(0);
@@ -207,6 +227,8 @@ class ContentFiltersDialog(
         _checkPreviewOnly.text = context.getString(R.string.only_hidden);
         _checkPreviewOnly.isChecked = _onlyHidden;
         _editPattern.clearFocus();
+        _editMinDuration.clearFocus();
+        _editMaxDuration.clearFocus();
         currentFocus?.let { view ->
             (context.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)
                 ?.hideSoftInputFromWindow(view.windowToken, 0);
@@ -252,7 +274,33 @@ class ContentFiltersDialog(
         stopEditing();
     }
 
+    /** Parses the length fields into [_minDuration]/[_maxDuration] and shows any problem. Returns true when both are valid. */
+    private fun parseLengths(): Boolean {
+        _minDuration = ContentFilter.parseDuration(_editMinDuration.text.toString()).getOrNull();
+        _maxDuration = ContentFilter.parseDuration(_editMaxDuration.text.toString()).getOrNull();
+        val min = _minDuration;
+        val max = _maxDuration;
+        val error = when {
+            min == null || max == null -> context.getString(R.string.filter_length_invalid);
+            min > 0 && max > 0 && min > max -> context.getString(R.string.filter_length_min_over_max);
+            else -> null;
+        };
+        _textLengthInfo.text = error ?: context.getString(R.string.filter_length_description);
+        _textLengthInfo.setTextColor(ContextCompat.getColor(context, if (error != null) R.color.pastel_red else R.color.gray_8c));
+        return error == null;
+    }
+
+    /** The filter for [rules] with the current length limits; invalid length fields count as no limit. */
+    private fun filterFor(rules: List<ContentFilterRule>): ContentFilter? =
+        ContentFilter.of(rules, _minDuration ?: 0, _maxDuration ?: 0);
+
     private fun save() {
+        if (!parseLengths()) {
+            UIDialogs.toast(context, _textLengthInfo.text.toString());
+            return;
+        }
+        subscription.minDurationSeconds = _minDuration ?: 0;
+        subscription.maxDurationSeconds = _maxDuration ?: 0;
         subscription.contentFilters = _rules.toList();
         subscription.save();
         StateSubscriptions.instance.onContentFiltersChanged.emit(subscription);
@@ -286,11 +334,15 @@ class ContentFiltersDialog(
             height = if (_rules.size > 4) (4 * 44).dp(context.resources) else ViewGroup.LayoutParams.WRAP_CONTENT;
         };
 
-        val filter = ContentFilter.of(_rules);
+        val lengthFilter = ContentFilter.of(listOf(), _minDuration ?: 0, _maxDuration ?: 0);
+        _textLengthCount.text = if (lengthFilter == null || samples.isEmpty()) ""
+            else context.getString(R.string.filter_rule_hides).replace("{count}", samples.count { !lengthFilter.isAllowed(it) }.toString());
+
+        val filter = filterFor(_rules);
         val rows = ArrayList<PreviewRow>();
         var hiddenCount = 0;
         for (item in samples) {
-            val hidden = filter?.isAllowed(item.name) == false;
+            val hidden = filter?.isAllowed(item) == false;
             if (hidden) hiddenCount++;
             if (_onlyHidden && !hidden) continue;
             rows.add(PreviewRow(item.name, subtextFor(item, hidden), hidden, hidden));
@@ -313,7 +365,7 @@ class ContentFiltersDialog(
             _textError.visibility = View.GONE;
         }
 
-        val filter = ContentFilter.of(rulesWithDraft(draft));
+        val filter = filterFor(rulesWithDraft(draft));
         val highlightColor = ContextCompat.getColor(context, R.color.colorPrimary);
         val samples = _samples;
         val rows = ArrayList<PreviewRow>();
@@ -323,7 +375,7 @@ class ContentFiltersDialog(
             val title = item.name;
             val matches = regex?.findAll(title)?.filter { it.range.last >= it.range.first }?.toList() ?: listOf();
             val isMatch = regex != null && (matches.isNotEmpty() || regex.containsMatchIn(title));
-            val hidden = filter?.isAllowed(title) == false;
+            val hidden = filter?.isAllowed(item) == false;
             if (isMatch) matchedCount++;
             if (hidden) hiddenCount++;
             if (_onlyMatches && !isMatch) continue;
@@ -347,9 +399,11 @@ class ContentFiltersDialog(
     }
 
     private fun subtextFor(item: IPlatformContent, hidden: Boolean): String {
-        val date = item.datetime?.let { "${it.toHumanNowDiffString()} ago" };
-        val state = context.getString(if (hidden) R.string.filter_hidden else R.string.filter_shown);
-        return if (date != null) "$date · $state" else state;
+        val parts = ArrayList<String>();
+        ContentFilter.durationOf(item)?.let { parts.add(ContentFilter.formatDuration(it)) };
+        item.datetime?.let { parts.add("${it.toHumanNowDiffString()} ago") };
+        parts.add(context.getString(if (hidden) R.string.filter_hidden else R.string.filter_shown));
+        return parts.joinToString(" · ");
     }
 
     private fun createRuleRow(index: Int, rule: ContentFilterRule, countText: String): View {

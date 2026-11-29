@@ -407,7 +407,7 @@ class ChannelContentsFragment(private val subType: String? = null) : Fragment(),
     private fun applyFilter(items: List<IPlatformContent>): List<IPlatformContent> {
         val filter = _contentFilter ?: return items;
         if (_showAll) return items;
-        return items.filter { filter.isAllowed(it.name) };
+        return items.filter { filter.isAllowed(it) };
     }
 
     private fun rebuildFilteredResults() {

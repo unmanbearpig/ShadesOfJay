@@ -2,7 +2,7 @@ package com.futo.platformplayer.models
 
 import com.futo.platformplayer.api.media.models.contents.IPlatformContent
 
-/** Snapshot of all subscriptions' title filters, keyed by channel url and its alternatives. */
+/** Snapshot of all subscriptions' title and length filters, keyed by channel url and its alternatives. */
 class ChannelContentFilters(private val byChannelUrl: Map<String, ContentFilter>) {
     val isEmpty: Boolean get() = byChannelUrl.isEmpty();
 
@@ -10,7 +10,7 @@ class ChannelContentFilters(private val byChannelUrl: Map<String, ContentFilter>
         if (byChannelUrl.isEmpty())
             return true;
         val filter = byChannelUrl[content.author.url] ?: return true;
-        return filter.isAllowed(content.name);
+        return filter.isAllowed(content);
     }
 
     fun <T : IPlatformContent> filter(contents: List<T>): List<T> {
