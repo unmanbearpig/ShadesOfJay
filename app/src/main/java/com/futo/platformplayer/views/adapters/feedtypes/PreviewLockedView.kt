@@ -2,6 +2,7 @@ package com.futo.platformplayer.views.adapters.feedtypes
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -31,6 +32,9 @@ class PreviewLockedView : LinearLayout {
     private val _textVideoMetadata: TextView;
 
     val onLockedUrlClicked = Event1<String>();
+    val onOptionsClicked = Event1<IPlatformContent>();
+
+    private var _content: IPlatformContent? = null;
 
     constructor(context: Context, feedStyle: FeedStyle) : super(context) {
         inflate(feedStyle);
@@ -49,6 +53,13 @@ class PreviewLockedView : LinearLayout {
             if(!_textLockedUrl.text.isNullOrEmpty())
                 onLockedUrlClicked.emit(_textLockedUrl.text.toString());
         }
+        setOnLongClickListener {
+            _content?.let { onOptionsClicked.emit(it) };
+            true
+        }
+        findViewById<View>(R.id.button_add_to)?.setOnClickListener {
+            _content?.let { onOptionsClicked.emit(it) };
+        }
     }
 
     fun inflate(feedStyle: FeedStyle) {
@@ -59,6 +70,7 @@ class PreviewLockedView : LinearLayout {
     }
 
     fun bind(content: IPlatformContent) {
+        _content = content;
         _textVideoName.text = content.name;
         _textChannelName.text = content.author.name;
         _platformIndicator.setPlatformFromClientID(content.id.pluginId);

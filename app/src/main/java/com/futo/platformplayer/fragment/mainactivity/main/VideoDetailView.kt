@@ -3212,7 +3212,20 @@ class VideoDetailView : ConstraintLayout {
                     layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
                     bind(result)
 
-                    hideAddTo()
+                    val showOptions = { video: IPlatformVideo ->
+                        UISlideOverlays.showVideoOptionsOverlay(video, _overlayContainer, onCreatorBlocked = { author ->
+                            for (i in _layoutRecommended.childCount - 1 downTo 0) {
+                                val child = _layoutRecommended.getChildAt(i)
+                                if (child is PreviewVideoView && child.currentVideo?.author?.url == author.url)
+                                    _layoutRecommended.removeViewAt(i)
+                            }
+                            if (_autoplayVideo?.author?.url == author.url)
+                                _autoplayVideo = results.firstOrNull { it.author.url != author.url && !StatePlayer.instance.wasAutoplayed(it.url) }
+                        })
+                        Unit
+                    }
+                    onAddToClicked.subscribe { showOptions(it) }
+                    onLongPress.subscribe { showOptions(it) }
 
                     onVideoClicked.subscribe { video, _ ->
                         fragment.navigate<VideoDetailFragment>(video).maximizeVideoDetail()

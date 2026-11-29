@@ -16,7 +16,9 @@ import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist
 import androidx.recyclerview.widget.RecyclerView
 import com.futo.platformplayer.activities.MainActivity
 import com.futo.platformplayer.api.http.ManagedHttpClient
+import com.futo.platformplayer.api.media.models.PlatformAuthorLink
 import com.futo.platformplayer.api.media.models.ResultCapabilities
+import com.futo.platformplayer.api.media.models.contents.IPlatformContent
 import com.futo.platformplayer.api.media.models.channels.IPlatformChannel
 import com.futo.platformplayer.api.media.models.streams.VideoUnMuxedSourceDescriptor
 import com.futo.platformplayer.api.media.models.streams.sources.HLSVariantAudioUrlSource
@@ -1215,7 +1217,45 @@ class UISlideOverlays {
             return addPlaylistOverlay
         }
 
-        fun showVideoOptionsOverlay(video: IPlatformVideo, container: ViewGroup, vararg actions: SlideUpMenuItem): SlideUpMenuOverlay {
+        private fun createShareItem(container: ViewGroup, content: IPlatformContent): SlideUpMenuItem = SlideUpMenuItem(
+            container.context,
+            R.drawable.ic_share,
+            container.context.getString(R.string.share),
+            "Share the video",
+            tag = "share",
+            call = {
+                val url = if(content.shareUrl.isNotEmpty()) content.shareUrl else content.url;
+                container.context.startActivity(Intent.createChooser(Intent().apply {
+                    action = Intent.ACTION_SEND;
+                    putExtra(Intent.EXTRA_TEXT, url);
+                    type = "text/plain";
+                }, null));
+            },
+            invokeParent = false
+        );
+
+        private fun createBlockCreatorItem(container: ViewGroup, content: IPlatformContent, onCreatorBlocked: ((PlatformAuthorLink) -> Unit)?): SlideUpMenuItem = SlideUpMenuItem(
+            container.context,
+            R.drawable.ic_visibility_off,
+            container.context.getString(R.string.block_creator),
+            container.context.getString(R.string.block_creator_description),
+            tag = "hide_creator",
+            call = {
+                StateMeta.instance.addHiddenCreator(content.author);
+                UIDialogs.toast(container.context, container.context.getString(R.string.creator_blocked).replace("{channelName}", content.author.name));
+                onCreatorBlocked?.invoke(content.author);
+            });
+
+        //Options for content that is not a playable video (e.g. members-only/locked items)
+        fun showContentOptionsOverlay(content: IPlatformContent, container: ViewGroup, vararg actions: SlideUpMenuItem, onCreatorBlocked: ((PlatformAuthorLink) -> Unit)? = null): SlideUpMenuOverlay {
+            val items = arrayListOf<View>(
+                SlideUpMenuGroup(container.context, container.context.getString(R.string.actions), "actions",
+                    listOf(createShareItem(container, content), createBlockCreatorItem(container, content, onCreatorBlocked)) + actions)
+            );
+            return SlideUpMenuOverlay(container.context, container, container.context.getString(R.string.video_options), null, true, items).apply { show() };
+        }
+
+        fun showVideoOptionsOverlay(video: IPlatformVideo, container: ViewGroup, vararg actions: SlideUpMenuItem, onCreatorBlocked: ((PlatformAuthorLink) -> Unit)? = null): SlideUpMenuOverlay {
             val items = arrayListOf<View>();
             val lastUpdated = StatePlaylists.instance.getLastUpdatedPlaylist();
 
@@ -1258,32 +1298,8 @@ class UISlideOverlays {
                             },
                             invokeParent = false
                         ) else null,
-                    SlideUpMenuItem(
-                        container.context,
-                        R.drawable.ic_share,
-                        container.context.getString(R.string.share),
-                        "Share the video",
-                        tag = "share",
-                        call = {
-                            val url = if(video.shareUrl.isNotEmpty()) video.shareUrl else video.url;
-                            container.context.startActivity(Intent.createChooser(Intent().apply {
-                                action = Intent.ACTION_SEND;
-                                putExtra(Intent.EXTRA_TEXT, url);
-                                type = "text/plain";
-                            }, null));
-                        },
-                        invokeParent = false
-                    ),
-                    SlideUpMenuItem(
-                        container.context,
-                        R.drawable.ic_visibility_off,
-                        container.context.getString(R.string.block_creator),
-                        container.context.getString(R.string.block_creator_description),
-                        tag = "hide_creator",
-                        call = {
-                            StateMeta.instance.addHiddenCreator(video.author);
-                            UIDialogs.toast(container.context, container.context.getString(R.string.creator_blocked).replace("{channelName}", video.author.name));
-                        }))
+                    createShareItem(container, video),
+                    createBlockCreatorItem(container, video, onCreatorBlocked))
                         + actions).filterNotNull()
             ));
             items.add(

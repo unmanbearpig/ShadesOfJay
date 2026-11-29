@@ -15,12 +15,14 @@ class PreviewLockedViewHolder : ContentPreviewViewHolder {
     private val view: PreviewLockedView get() = itemView as PreviewLockedView;
 
     val onLockedUrlClicked = Event1<String>();
+    val onOptionsClicked = Event1<IPlatformContent>();
 
     val context: Context;
 
     constructor(viewGroup: ViewGroup, feedStyle: FeedStyle) : super(PreviewLockedView(viewGroup.context, feedStyle)) {
         context = itemView.context;
         view.onLockedUrlClicked.subscribe(onLockedUrlClicked::emit);
+        view.onOptionsClicked.subscribe(onOptionsClicked::emit);
     }
 
     override fun bind(content: IPlatformContent) = view.bind(content);

@@ -13,7 +13,9 @@ import com.futo.platformplayer.UIDialogs
 import com.futo.platformplayer.UISlideOverlays
 import com.futo.platformplayer.api.media.models.article.IPlatformArticle
 import com.futo.platformplayer.api.media.models.contents.ContentType
+import com.futo.platformplayer.api.media.models.PlatformAuthorLink
 import com.futo.platformplayer.api.media.models.contents.IPlatformContent
+import com.futo.platformplayer.api.media.models.locked.IPlatformLockedContent
 import com.futo.platformplayer.api.media.models.playlists.IPlatformPlaylist
 import com.futo.platformplayer.api.media.models.post.IPlatformPost
 import com.futo.platformplayer.api.media.models.video.IPlatformVideo
@@ -80,6 +82,8 @@ abstract class ContentFeedView<TFragment> : FeedView<TFragment, IPlatformContent
             //TODO: Reconstruct search video from detail if search is null
             if(content is IPlatformVideo) {
                 showVideoOptionsOverlay(content)
+            } else if(content is IPlatformLockedContent) {
+                showLockedOptionsOverlay(content)
             }
         };
         adapter.onAddToQueueClicked.subscribe(this) {
@@ -98,6 +102,8 @@ abstract class ContentFeedView<TFragment> : FeedView<TFragment, IPlatformContent
         adapter.onLongPress.subscribe(this) {
             if (it is IPlatformVideo) {
                 showVideoOptionsOverlay(it)
+            } else if (it is IPlatformLockedContent) {
+                showLockedOptionsOverlay(it)
             }
         };
     }
@@ -118,23 +124,39 @@ abstract class ContentFeedView<TFragment> : FeedView<TFragment, IPlatformContent
         return false
     }
 
+    private fun createHideItem(content: IPlatformContent): SlideUpMenuItem = SlideUpMenuItem(
+        context,
+        R.drawable.ic_visibility_off,
+        context.getString(R.string.hide),
+        context.getString(R.string.hide_from_home),
+        tag = "hide",
+        call = { StateMeta.instance.addHiddenVideo(content.url);
+            if (fragment is HomeFragment) {
+                val removeIndex = recyclerData.results.indexOf(content);
+                if (removeIndex >= 0) {
+                    recyclerData.results.removeAt(removeIndex);
+                    recyclerData.adapter.notifyItemRemoved(recyclerData.adapter.childToParentPosition(removeIndex));
+                }
+            }
+        });
+
+    private fun removeContentFromCreator(author: PlatformAuthorLink) {
+        for (i in recyclerData.results.indices.reversed()) {
+            if (recyclerData.results[i].author.url == author.url) {
+                recyclerData.results.removeAt(i);
+                recyclerData.adapter.notifyItemRemoved(recyclerData.adapter.childToParentPosition(i));
+            }
+        }
+    }
+
+    private fun showLockedOptionsOverlay(content: IPlatformLockedContent) {
+        _videoOptionsOverlay = UISlideOverlays.showContentOptionsOverlay(content, _overlayContainer, createHideItem(content),
+            onCreatorBlocked = ::removeContentFromCreator);
+    }
+
     private fun showVideoOptionsOverlay(content: IPlatformVideo) {
         _overlayContainer.let {
-            _videoOptionsOverlay = UISlideOverlays.showVideoOptionsOverlay(content, it, SlideUpMenuItem(
-                context,
-                R.drawable.ic_visibility_off,
-                context.getString(R.string.hide),
-                context.getString(R.string.hide_from_home),
-                tag = "hide",
-                call = { StateMeta.instance.addHiddenVideo(content.url);
-                    if (fragment is HomeFragment) {
-                        val removeIndex = recyclerData.results.indexOf(content);
-                        if (removeIndex >= 0) {
-                            recyclerData.results.removeAt(removeIndex);
-                            recyclerData.adapter.notifyItemRemoved(recyclerData.adapter.childToParentPosition(removeIndex));
-                        }
-                    }
-                }),
+            _videoOptionsOverlay = UISlideOverlays.showVideoOptionsOverlay(content, it, createHideItem(content),
                 SlideUpMenuItem(context,
                     R.drawable.ic_playlist,
                     context.getString(R.string.play_feed_as_queue),
@@ -148,7 +170,8 @@ abstract class ContentFeedView<TFragment> : FeedView<TFragment, IPlatformContent
                             focus = true,
                             shuffle = false
                         );
-                    })
+                    }),
+                onCreatorBlocked = ::removeContentFromCreator
             );
         }
     }
