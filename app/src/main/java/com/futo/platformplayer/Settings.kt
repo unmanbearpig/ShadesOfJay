@@ -299,6 +299,8 @@ class Settings : FragmentedStorageFileJson() {
     var channel = ChannelSettings();
     @Serializable
     class ChannelSettings {
+        @FormField(R.string.hide_watched_videos, FieldForm.TOGGLE, R.string.hide_watched_videos_description, 5)
+        var hideWatched: Boolean = false;
 
         @AdvancedField
         @FormField(R.string.progress_bar, FieldForm.TOGGLE, R.string.progress_bar_description, 6)

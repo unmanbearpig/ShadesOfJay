@@ -40,6 +40,8 @@ import com.futo.platformplayer.fragment.mainactivity.main.FeedView
 import com.futo.platformplayer.logging.Logger
 import com.futo.platformplayer.models.ContentFilter
 import com.futo.platformplayer.states.StateCache
+import com.futo.platformplayer.states.StateHistory
+import com.futo.platformplayer.api.media.models.video.IPlatformVideo
 import com.futo.platformplayer.states.StatePlatform
 import com.futo.platformplayer.states.StatePlugins
 import com.futo.platformplayer.states.StateSubscriptions
@@ -404,10 +406,17 @@ class ChannelContentsFragment(private val subType: String? = null) : Fragment(),
         return StateSubscriptions.instance.getSubscription(channel.url)?.getContentFilter();
     }
 
+    private fun isFilterActive(): Boolean = _contentFilter != null || Settings.instance.channel.hideWatched;
+
     private fun applyFilter(items: List<IPlatformContent>): List<IPlatformContent> {
-        val filter = _contentFilter ?: return items;
-        if (_showAll) return items;
-        return items.filter { filter.isAllowed(it) };
+        if (_showAll || !isFilterActive()) return items;
+        val filter = _contentFilter;
+        val hideWatched = Settings.instance.channel.hideWatched;
+        return items.filter {
+            if (filter != null && !filter.isAllowed(it)) return@filter false;
+            if (hideWatched && it is IPlatformVideo && it.duration > 0 && StateHistory.instance.isHistoryWatched(it.url, it.duration)) return@filter false;
+            true
+        };
     }
 
     private fun rebuildFilteredResults() {
@@ -421,7 +430,7 @@ class ChannelContentsFragment(private val subType: String? = null) : Fragment(),
 
     //When filters hide most of a page the list can end up too short to scroll, so fetch more pages (bounded).
     private fun loadMoreIfFilteredTooMuch() {
-        if (_showAll || _contentFilter == null || _loading) return;
+        if (_showAll || !isFilterActive() || _loading) return;
         if (_results.size >= 12 || _autoLoadedPages >= 5) return;
         if (_results.size == _allResults.size) return;
         loadNextPage();
@@ -480,7 +489,7 @@ class ChannelContentsFragment(private val subType: String? = null) : Fragment(),
 
     private fun updateFilterBar() {
         val bar = _filterBar ?: return;
-        if (_contentFilter == null) {
+        if (!isFilterActive()) {
             bar.visibility = View.GONE;
             return;
         }
