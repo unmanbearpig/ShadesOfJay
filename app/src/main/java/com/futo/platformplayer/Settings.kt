@@ -21,6 +21,7 @@ import com.futo.platformplayer.logging.Logger
 import com.futo.platformplayer.serializers.FlexibleBooleanSerializer
 import com.futo.platformplayer.serializers.OffsetDateTimeSerializer
 import com.futo.platformplayer.states.StateAnnouncement
+import com.futo.platformplayer.dialogs.ContentFiltersDialog
 import com.futo.platformplayer.states.StateApp
 import com.futo.platformplayer.states.StateBackup
 import com.futo.platformplayer.states.StateDownloads
@@ -384,6 +385,12 @@ class Settings : FragmentedStorageFileJson() {
         @AdvancedField
         @FormField(R.string.peek_channel_contents, FieldForm.TOGGLE, R.string.peek_channel_contents_description, 15)
         var peekChannelContents: Boolean = false;
+
+        @FormField(R.string.global_filters, FieldForm.BUTTON, R.string.global_filters_settings_description, 3)
+        @FormFieldButton(R.drawable.ic_filter_settings_25dp)
+        fun editGlobalFilters() {
+            StateApp.instance.activity?.let { ContentFiltersDialog(it, null).show() };
+        }
 
         @FormField(R.string.clear_channel_cache, FieldForm.BUTTON, R.string.clear_channel_cache_description, 16)
         fun clearChannelCache() {

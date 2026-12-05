@@ -51,12 +51,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Edits a subscription's regex title filters and length limits. Both the rule list and the rule editor preview
- * their effect live against the channel's cached and most recent videos.
+ * Edits a subscription's regex title filters and length limits, or the global ones when [subscription] is null.
+ * Both the rule list and the rule editor preview their effect live against the channel's cached and most recent
+ * videos (global: the cached subscriptions feed).
  */
 class ContentFiltersDialog(
     context: Context,
-    private val subscription: Subscription,
+    private val subscription: Subscription?,
     private val initialSamples: List<IPlatformContent> = listOf(),
     private val onSaved: (() -> Unit)? = null
 ) : AlertDialog(context) {
@@ -64,11 +65,12 @@ class ContentFiltersDialog(
     private val _handler = Handler(Looper.getMainLooper());
     private val _refreshRunnable = Runnable { refreshPreview() };
 
-    private val _rules: MutableList<ContentFilterRule> = subscription.contentFilters.toMutableList();
+    private val _global = StateSubscriptions.instance.globalContentFilters;
+    private val _rules: MutableList<ContentFilterRule> = (subscription?.contentFilters ?: _global.rules).toMutableList();
     private var _samples: List<IPlatformContent> = listOf();
     //Parsed length limits in seconds (0 = none), null while the field holds an invalid value.
-    private var _minDuration: Long? = subscription.minDurationSeconds;
-    private var _maxDuration: Long? = subscription.maxDurationSeconds;
+    private var _minDuration: Long? = subscription?.minDurationSeconds ?: _global.minDurationSeconds;
+    private var _maxDuration: Long? = subscription?.maxDurationSeconds ?: _global.maxDurationSeconds;
 
     //Editor state; _editingIndex is null in list mode and -1 for a new rule.
     private var _editingIndex: Int? = null;
@@ -127,7 +129,9 @@ class ContentFiltersDialog(
         _buttonCancel = findViewById(R.id.button_cancel);
         _textConfirm = findViewById(R.id.text_confirm);
 
-        findViewById<TextView>(R.id.text_channel).text = subscription.channel.name;
+        findViewById<TextView>(R.id.text_channel).text = subscription?.channel?.name ?: context.getString(R.string.global_filters_scope);
+        findViewById<TextView>(R.id.text_description).text = context.getString(
+            if (subscription != null) R.string.title_filters_description else R.string.global_filters_description);
 
         val recycler = findViewById<RecyclerView>(R.id.recycler_preview);
         recycler.layoutManager = LinearLayoutManager(context);
@@ -142,8 +146,8 @@ class ContentFiltersDialog(
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) { schedulePreview(150) }
         });
-        _editMinDuration.setText(ContentFilter.formatDuration(subscription.minDurationSeconds));
-        _editMaxDuration.setText(ContentFilter.formatDuration(subscription.maxDurationSeconds));
+        _editMinDuration.setText(ContentFilter.formatDuration(_minDuration ?: 0));
+        _editMaxDuration.setText(ContentFilter.formatDuration(_maxDuration ?: 0));
         val lengthWatcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -218,7 +222,7 @@ class ContentFiltersDialog(
 
     private fun stopEditing() {
         _editingIndex = null;
-        _textTitle.text = context.getString(R.string.title_filters);
+        _textTitle.text = context.getString(if (subscription != null) R.string.title_filters else R.string.global_filters);
         _paneList.visibility = View.VISIBLE;
         _paneEdit.visibility = View.GONE;
         _buttonDelete.visibility = View.GONE;
@@ -299,11 +303,18 @@ class ContentFiltersDialog(
             UIDialogs.toast(context, _textLengthInfo.text.toString());
             return;
         }
-        subscription.minDurationSeconds = _minDuration ?: 0;
-        subscription.maxDurationSeconds = _maxDuration ?: 0;
-        subscription.contentFilters = _rules.toList();
-        subscription.save();
-        StateSubscriptions.instance.onContentFiltersChanged.emit(subscription);
+        if (subscription != null) {
+            subscription.minDurationSeconds = _minDuration ?: 0;
+            subscription.maxDurationSeconds = _maxDuration ?: 0;
+            subscription.contentFilters = _rules.toList();
+            subscription.save();
+            StateSubscriptions.instance.onContentFiltersChanged.emit(subscription);
+        } else {
+            _global.minDurationSeconds = _minDuration ?: 0;
+            _global.maxDurationSeconds = _maxDuration ?: 0;
+            _global.rules = _rules.toList();
+            StateSubscriptions.instance.saveGlobalContentFilters();
+        }
         UIDialogs.toast(context, context.getString(R.string.title_filters_saved));
         onSaved?.invoke();
         dismiss();
@@ -400,6 +411,7 @@ class ContentFiltersDialog(
 
     private fun subtextFor(item: IPlatformContent, hidden: Boolean): String {
         val parts = ArrayList<String>();
+        if (subscription == null) parts.add(item.author.name);
         ContentFilter.durationOf(item)?.let { parts.add(ContentFilter.formatDuration(it)) };
         item.datetime?.let { parts.add("${it.toHumanNowDiffString()} ago") };
         parts.add(context.getString(if (hidden) R.string.filter_hidden else R.string.filter_shown));
@@ -454,6 +466,19 @@ class ContentFiltersDialog(
     private fun loadSamples() {
         mergeSamples(initialSamples);
         _textPreviewStatus.text = context.getString(R.string.filter_preview_loading);
+        if (subscription == null) {
+            _scope.launch {
+                val cached = withContext(Dispatchers.IO) {
+                    try { readPager(StateCache.instance.getSubscriptionCachePager(), 300) }
+                    catch (e: Throwable) { Logger.w(TAG, "Failed to read cached subscription content", e); listOf() }
+                };
+                mergeSamples(cached);
+                _textPreviewStatus.text = if (_samples.isEmpty()) context.getString(R.string.global_filter_preview_empty)
+                    else context.getString(R.string.global_filter_preview_ready).replace("{count}", _samples.size.toString());
+                schedulePreview(0);
+            };
+            return;
+        }
         val url = subscription.channel.url;
         _scope.launch {
             val cached = withContext(Dispatchers.IO) {

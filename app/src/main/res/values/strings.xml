@@ -1343,6 +1343,12 @@
     <string name="filter_length_description">Minutes, or m:ss / h:mm:ss. Empty means no limit. Videos with unknown length are kept.</string>
     <string name="filter_length_invalid">Invalid length, use minutes (e.g. 5) or m:ss / h:mm:ss</string>
     <string name="filter_length_min_over_max">Min length is longer than max length</string>
+    <string name="global_filters">Global feed filters</string>
+    <string name="global_filters_scope">All subscriptions</string>
+    <string name="global_filters_settings_description">Hide videos from every channel in the subscriptions feed by title (regex) or length</string>
+    <string name="global_filters_description">Global filters hide videos of every channel from the subscriptions feed and notifications, on top of each channel\'s own filters. \"Hide matching\" rules remove matches. If any \"Show only matching\" rule exists, only videos matching one of them are kept. Length limits hide videos shorter or longer than set.</string>
+    <string name="global_filter_preview_ready">Previewing the {count} most recent cached videos from your subscriptions</string>
+    <string name="global_filter_preview_empty">No cached subscription videos to preview yet</string>
     <string name="import_downloads">Import downloads from folder</string>
     <string name="import_downloads_description">Turns video files named by YouTube id (e.g. dQw4w9WgXcQ.mp4) into downloads; files are moved into the app</string>
 </resources>

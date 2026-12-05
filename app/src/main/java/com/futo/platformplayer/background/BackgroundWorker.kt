@@ -90,6 +90,7 @@ class BackgroundWorker(private val appContext: Context, private val workerParams
         val now = OffsetDateTime.now();
         val threeDays = now.minusDays(4);
         val contentNotifs = mutableListOf<Pair<Subscription, IPlatformContent>>();
+        val globalFilter = StateSubscriptions.instance.globalContentFilters.getContentFilter();
         withContext(Dispatchers.IO) {
             val results = StateSubscriptions.instance.getSubscriptionsFeedWithExceptions(true, false,this, { progress, total ->
                 Logger.i("BackgroundWorker", "SUBSCRIPTION PROGRESS: ${progress}/${total}");
@@ -106,7 +107,7 @@ class BackgroundWorker(private val appContext: Context, private val workerParams
                 synchronized(newSubChanges) {
                     if(!newSubChanges.contains(sub)) {
                         newSubChanges.add(sub);
-                        if(sub.doNotifications && sub.getContentFilter()?.isAllowed(content) != false) {
+                        if(sub.doNotifications && sub.getContentFilter()?.isAllowed(content) != false && globalFilter?.isAllowed(content) != false) {
                             if(content.datetime != null) {
                                 if(content.datetime!! <= now.plusMinutes(StateNotifications.instance.plannedWarningMinutesEarly) && content.datetime!! > threeDays)
                                     contentNotifs.add(Pair(sub, content));

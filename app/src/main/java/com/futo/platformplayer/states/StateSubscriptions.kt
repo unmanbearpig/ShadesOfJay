@@ -9,6 +9,7 @@ import com.futo.platformplayer.api.media.models.contents.IPlatformContent
 import com.futo.platformplayer.api.media.platforms.js.JSClient
 import com.futo.platformplayer.api.media.structures.*
 import com.futo.platformplayer.api.media.structures.ReusablePager.Companion.asReusable
+import com.futo.platformplayer.constructs.Event0
 import com.futo.platformplayer.constructs.Event1
 import com.futo.platformplayer.constructs.Event2
 import com.futo.platformplayer.constructs.Event3
@@ -19,6 +20,7 @@ import com.futo.platformplayer.models.ChannelContentFilters
 import com.futo.platformplayer.models.Subscription
 import com.futo.platformplayer.models.SubscriptionGroup
 import com.futo.platformplayer.stores.FragmentedStorage
+import com.futo.platformplayer.stores.GlobalContentFilterStorage
 import com.futo.platformplayer.stores.StringDateMapStorage
 import com.futo.platformplayer.stores.StringStorage
 import com.futo.platformplayer.stores.StringStringMapStorage
@@ -71,6 +73,9 @@ class StateSubscriptions {
     val onSubscriptionsChanged = Event2<List<Subscription>, Boolean>();
     //Emitted after a subscription's title filters were edited and saved.
     val onContentFiltersChanged = Event1<Subscription>();
+    val onGlobalContentFiltersChanged = Event0();
+
+    private val _globalContentFilters = FragmentedStorage.get<GlobalContentFilterStorage>("global_content_filters");
 
     private val _subsExchangeServer = "https://exchange.grayjay.app/";
     private val _subscriptionKey = FragmentedStorage.get<StringStorage>("sub_exchange_key");
@@ -252,9 +257,15 @@ class StateSubscriptions {
     fun getSubscriptions(): List<Subscription> {
         return _subscriptions.getItems();
     }
-    /** Title filters of all subscriptions, used to hide content from the subscriptions feed. */
+    /** Title filters of all subscriptions plus the global ones, used to hide content from the subscriptions feed. */
     fun getContentFilters(): ChannelContentFilters {
-        return ChannelContentFilters.of(_subscriptions.getItems());
+        return ChannelContentFilters.of(_subscriptions.getItems(), _globalContentFilters.getContentFilter());
+    }
+    /** Filters applied to every channel in the subscriptions feed. Call [saveGlobalContentFilters] after changing them. */
+    val globalContentFilters: GlobalContentFilterStorage get() = _globalContentFilters;
+    fun saveGlobalContentFilters() {
+        _globalContentFilters.save();
+        onGlobalContentFiltersChanged.emit();
     }
     fun getSubscriptionRemovals(): Map<String, Long> {
         return _subscriptionsRemoved.all();

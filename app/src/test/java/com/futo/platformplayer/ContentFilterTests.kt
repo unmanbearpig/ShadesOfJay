@@ -1,5 +1,6 @@
 package com.futo.platformplayer
 
+import com.futo.platformplayer.models.ChannelContentFilters
 import com.futo.platformplayer.models.ContentFilter
 import com.futo.platformplayer.models.ContentFilterRule
 import com.futo.platformplayer.models.ContentFilterRule.Mode
@@ -106,5 +107,32 @@ class ContentFilterTests {
         assertEquals("4:30", ContentFilter.formatDuration(270));
         assertEquals("1:02:03", ContentFilter.formatDuration(3723));
         assertEquals("", ContentFilter.formatDuration(0));
+    }
+
+    @Test
+    fun globalAndChannelFiltersCombine() {
+        val global = ContentFilter.of(listOf(
+            ContentFilterRule("#shorts"),
+            ContentFilterRule("review|guide", Mode.WHITELIST)
+        ));
+        val channel = ContentFilter.of(listOf(ContentFilterRule("sponsor")))!!;
+        val f = ChannelContentFilters(mapOf("https://a" to channel), global);
+        //Global rules apply to every channel, filtered or not.
+        assertTrue(f.isAllowed("https://b", "Camera review", null));
+        assertFalse(f.isAllowed("https://b", "Camera review #shorts", null));
+        assertFalse(f.isAllowed("https://b", "Vlog", null));
+        //Channel rules apply on top of the global ones.
+        assertTrue(f.isAllowed("https://a", "Beginner guide", null));
+        assertFalse(f.isAllowed("https://a", "Beginner guide, sponsor segment", null));
+    }
+
+    @Test
+    fun globalLengthLimits() {
+        val f = ChannelContentFilters(mapOf(), ContentFilter.of(listOf(), minDurationSec = 60));
+        assertFalse(f.isEmpty);
+        assertFalse(f.isAllowed("https://b", "Short", 30));
+        assertTrue(f.isAllowed("https://b", "Long", 600));
+        assertTrue(f.isAllowed("https://b", "Unknown length", null));
+        assertTrue(ChannelContentFilters(mapOf()).isEmpty);
     }
 }
