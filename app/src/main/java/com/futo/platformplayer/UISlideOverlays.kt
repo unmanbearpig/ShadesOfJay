@@ -230,8 +230,9 @@ class UISlideOverlays {
                                     container.context,
                                     R.drawable.ic_filter_settings_25dp,
                                     container.context.getString(R.string.title_filters),
-                                    if (subscription.contentFilterCount == 0) container.context.getString(R.string.title_filters_subscription_description)
+                                    if (subscription.contentFilterCount == 0) ""
                                         else "${subscription.contentFilterCount} " + container.context.getString(R.string.filters).lowercase(),
+                                    container.context.getString(R.string.title_filters_subscription_description),
                                     tag = "contentFilters",
                                     call = {
                                         //Discard unsaved toggles, the filter dialog saves the subscription itself.
@@ -250,6 +251,7 @@ class UISlideOverlays {
                                     container.context,
                                     R.drawable.ic_pause,
                                     "Don't refresh",
+                                    "",
                                     "Skip on feed refresh and background updates, cached content and the subscription bar are kept",
                                     tag = "excludeFromRefresh",
                                     call = {

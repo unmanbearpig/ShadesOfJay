@@ -38,7 +38,7 @@
                 android:textColor="@color/white" />
             <TextView
                 android:id="@+id/slide_up_menu_item_description"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
                 android:layout_marginLeft="20dp"
@@ -52,7 +52,11 @@
             android:id="@+id/slide_up_menu_item_subtext"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
+            android:layout_marginLeft="8dp"
+            android:maxWidth="140dp"
+            android:maxLines="2"
+            android:ellipsize="end"
+            android:gravity="center_vertical|end"
             android:layout_marginRight="15dp"
             tools:text="3 videos"
             android:textSize="11dp"
