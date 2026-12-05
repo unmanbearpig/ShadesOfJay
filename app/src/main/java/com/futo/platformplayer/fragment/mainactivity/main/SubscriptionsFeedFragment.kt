@@ -27,6 +27,7 @@ import com.futo.platformplayer.states.StateCache
 import com.futo.platformplayer.states.StateHistory
 import com.futo.platformplayer.states.StatePlatform
 import com.futo.platformplayer.states.StatePlugins
+import com.futo.platformplayer.dialogs.ContentFiltersDialog
 import com.futo.platformplayer.states.StateSubscriptions
 import com.futo.platformplayer.stores.FragmentedStorage
 import com.futo.platformplayer.stores.FragmentedStorageFileJson
@@ -286,22 +287,34 @@ class SubscriptionsFeedFragment : MainFragment() {
             };
 
             synchronized(fragment._filterLock) {
+                //No Posts toggle in this fork, so posts stay hidden.
+                if (fragment._filterSettings.allowContentTypes.remove(ContentType.POST))
+                    fragment._filterSettings.save();
                 _subscriptionBar?.setToggles(
                     SubscriptionBar.Toggle(context.getString(R.string.videos), fragment._filterSettings.allowContentTypes.contains(ContentType.MEDIA)) {  view, active ->
                         toggleFilterContentTypes(listOf(ContentType.MEDIA, ContentType.NESTED_VIDEO), active);  },
-                    SubscriptionBar.Toggle(context.getString(R.string.posts),  fragment._filterSettings.allowContentTypes.contains(ContentType.POST)) {  view, active ->
-                        toggleFilterContentType(ContentType.POST, active); },
                     SubscriptionBar.Toggle(context.getString(R.string.live), fragment._filterSettings.allowLive) {  view, active ->
                         fragment._filterSettings.allowLive = active; fragment._filterSettings.save(); loadResults(false); },
                     SubscriptionBar.Toggle(context.getString(R.string.planned), fragment._filterSettings.allowPlanned) {  view, active ->
                         fragment._filterSettings.allowPlanned = active; fragment._filterSettings.save(); loadResults(false); },
                     SubscriptionBar.Toggle(context.getString(R.string.watched), fragment._filterSettings.allowWatched) {  view, active ->
-                        fragment._filterSettings.allowWatched = active; fragment._filterSettings.save(); loadResults(false); }
+                        fragment._filterSettings.allowWatched = active; fragment._filterSettings.save(); loadResults(false); },
+                    SubscriptionBar.Toggle(globalFiltersLabel(), R.drawable.ic_filter_settings_25dp, hasGlobalFilters()) { view, _ ->
+                        ContentFiltersDialog(context, null, onSaved = {
+                            view.setInfo(R.drawable.ic_filter_settings_25dp, globalFiltersLabel(), hasGlobalFilters(), true);
+                            loadResults(false);
+                        }).show();
+                    }.asButton()
                 );
             }
 
             _toolbarContentView.addView(_subscriptionBar, 0);
         }
+        private fun hasGlobalFilters(): Boolean = StateSubscriptions.instance.globalContentFilters.filterCount > 0;
+        //Icon-only when empty, the count next to the icon otherwise.
+        private fun globalFiltersLabel(): String =
+            StateSubscriptions.instance.globalContentFilters.filterCount.let { if (it > 0) it.toString() else "" };
+
         private fun toggleFilterContentTypes(contentTypes: List<ContentType>, isTrue: Boolean) {
             for(contentType in contentTypes)
                 toggleFilterContentType(contentType, isTrue);

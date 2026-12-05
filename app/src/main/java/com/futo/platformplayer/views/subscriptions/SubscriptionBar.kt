@@ -157,7 +157,10 @@ class SubscriptionBar : LinearLayout {
         _tagsContainer.removeAllViews();
         for(button in buttons) {
             _tagsContainer.addView(ToggleTagView(context).apply {
-                this.setInfo(button.name, button.isActive);
+                if (button.icon > 0)
+                    this.setInfo(button.icon, button.name, button.isActive, button.isButton);
+                else
+                    this.setInfo(button.name, button.isActive, button.isButton);
                 this.onClick.subscribe({ view, value -> button.action(view, value); });
             });
         }
@@ -168,6 +171,14 @@ class SubscriptionBar : LinearLayout {
         val icon: Int;
         val action: (ToggleTagView, Boolean)->Unit;
         val isActive: Boolean;
+        //Buttons run their action on click without toggling.
+        var isButton: Boolean = false
+            private set;
+
+        fun asButton(): Toggle {
+            isButton = true;
+            return this;
+        }
 
         constructor(name: String, icon: Int, isActive: Boolean = false, action: (ToggleTagView, Boolean)->Unit) {
             this.name = name;
