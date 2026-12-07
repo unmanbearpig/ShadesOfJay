@@ -25,6 +25,7 @@ import com.futo.platformplayer.api.media.structures.IPager
 import com.futo.platformplayer.fragment.mainactivity.main.ShortView.Companion
 import com.futo.platformplayer.logging.Logger
 import com.futo.platformplayer.states.StateMeta
+import com.futo.platformplayer.states.StateSubscriptions
 import com.futo.platformplayer.states.StatePlayer
 import com.futo.platformplayer.states.StatePlaylists
 import com.futo.platformplayer.video.PlayerManager
@@ -58,7 +59,9 @@ abstract class ContentFeedView<TFragment> : FeedView<TFragment, IPlatformContent
     constructor(fragment: TFragment, inflater: LayoutInflater, cachedRecyclerData: RecyclerData<InsertedViewAdapterWithLoader<ContentPreviewViewHolder>, GridLayoutManager, IPager<IPlatformContent>, IPlatformContent, IPlatformContent, InsertedViewHolder<ContentPreviewViewHolder>>? = null) : super(fragment, inflater, cachedRecyclerData)
 
     override fun filterResults(results: List<IPlatformContent>): List<IPlatformContent> {
-        return StateMeta.instance.filterHiddenCreators(results);
+        val globalFilter = StateSubscriptions.instance.globalContentFilters.getContentFilter();
+        val visible = StateMeta.instance.filterHiddenCreators(results);
+        return if (globalFilter == null) visible else visible.filter { globalFilter.isAllowed(it) };
     }
 
     override fun createAdapter(recyclerResults: RecyclerView, context: Context, dataset: ArrayList<IPlatformContent>): InsertedViewAdapterWithLoader<ContentPreviewViewHolder> {

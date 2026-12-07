@@ -66,6 +66,7 @@ class ChannelContentsFragment(private val subType: String? = null) : Fragment(),
     //Everything loaded from the pager; _results is this list with title filters applied (unless _showAll).
     private val _allResults: ArrayList<IPlatformContent> = arrayListOf();
     private var _contentFilter: ContentFilter? = null;
+    private var _globalFilter: ContentFilter? = null;
     private var _showAll = false;
     private var _autoLoadedPages = 0;
     private var _filterBar: LinearLayout? = null;
@@ -182,6 +183,7 @@ class ChannelContentsFragment(private val subType: String? = null) : Fragment(),
         _channel = channel;
         _showAll = false;
         _contentFilter = getSubscriptionFilter();
+        _globalFilter = StateSubscriptions.instance.globalContentFilters.getContentFilter();
         updateSearchViewVisibility()
         _results.clear();
         _allResults.clear();
@@ -235,6 +237,12 @@ class ChannelContentsFragment(private val subType: String? = null) : Fragment(),
                 rebuildFilteredResults();
             }
         };
+        StateSubscriptions.instance.onGlobalContentFiltersChanged.subscribe(this) {
+            lifecycleScope.launch(Dispatchers.Main) {
+                _globalFilter = StateSubscriptions.instance.globalContentFilters.getContentFilter();
+                rebuildFilteredResults();
+            }
+        };
 
         _adapterResults = PreviewContentListAdapter(lifecycleScope, view.context, FeedStyle.THUMBNAIL, _results, null, Settings.instance.channel.progressBar, viewsToPrepend = arrayListOf(searchView, filterBar)).apply {
             this.onContentUrlClicked.subscribe(this@ChannelContentsFragment.onContentUrlClicked::emit);
@@ -272,6 +280,7 @@ class ChannelContentsFragment(private val subType: String? = null) : Fragment(),
         _filterBarFiltered = null
         _filterBarAll = null
         StateSubscriptions.instance.onContentFiltersChanged.remove(this);
+        StateSubscriptions.instance.onGlobalContentFiltersChanged.remove(this);
 
         _taskLoadVideos.cancel();
         _nextPageHandler.cancel();
@@ -406,14 +415,16 @@ class ChannelContentsFragment(private val subType: String? = null) : Fragment(),
         return StateSubscriptions.instance.getSubscription(channel.url)?.getContentFilter();
     }
 
-    private fun isFilterActive(): Boolean = _contentFilter != null || Settings.instance.channel.hideWatched;
+    private fun isFilterActive(): Boolean = _contentFilter != null || _globalFilter != null || Settings.instance.channel.hideWatched;
 
     private fun applyFilter(items: List<IPlatformContent>): List<IPlatformContent> {
         if (_showAll || !isFilterActive()) return items;
         val filter = _contentFilter;
+        val globalFilter = _globalFilter;
         val hideWatched = Settings.instance.channel.hideWatched;
         return items.filter {
             if (filter != null && !filter.isAllowed(it)) return@filter false;
+            if (globalFilter != null && !globalFilter.isAllowed(it)) return@filter false;
             if (hideWatched && it is IPlatformVideo && it.duration > 0 && StateHistory.instance.isHistoryWatched(it.url, it.duration)) return@filter false;
             true
         };
@@ -473,7 +484,8 @@ class ChannelContentsFragment(private val subType: String? = null) : Fragment(),
             setPadding(12.dp(res), 5.dp(res), 4.dp(res), 5.dp(res));
             setOnClickListener {
                 val channel = _channel ?: return@setOnClickListener;
-                val sub = StateSubscriptions.instance.getSubscription(channel.url) ?: return@setOnClickListener;
+                //Not subscribed: only the global filters apply here, so edit those.
+                val sub = StateSubscriptions.instance.getSubscription(channel.url);
                 ContentFiltersDialog(ctx, sub, ArrayList(_allResults)).show();
             };
         };
