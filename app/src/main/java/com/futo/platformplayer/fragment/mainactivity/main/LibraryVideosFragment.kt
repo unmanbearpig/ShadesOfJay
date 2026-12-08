@@ -84,6 +84,8 @@ class LibraryVideosFragment : MainFragment() {
 
     class FragView : ContentFeedView<LibraryVideosFragment> {
         override val feedStyle: FeedStyle = FeedStyle.THUMBNAIL; //R.layout.list_creator;
+        //Local media, not a feed.
+        override val appliesHideWatched: Boolean get() = false;
 
         private var _toggleBar: ToggleBar? = null;
 

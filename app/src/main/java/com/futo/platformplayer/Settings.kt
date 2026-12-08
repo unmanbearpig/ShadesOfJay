@@ -300,9 +300,6 @@ class Settings : FragmentedStorageFileJson() {
     var channel = ChannelSettings();
     @Serializable
     class ChannelSettings {
-        @FormField(R.string.hide_watched_videos, FieldForm.TOGGLE, R.string.hide_watched_videos_description, 5)
-        var hideWatched: Boolean = false;
-
         @AdvancedField
         @FormField(R.string.progress_bar, FieldForm.TOGGLE, R.string.progress_bar_description, 6)
         var progressBar: Boolean = true;
@@ -391,6 +388,9 @@ class Settings : FragmentedStorageFileJson() {
         fun editGlobalFilters() {
             StateApp.instance.activity?.let { ContentFiltersDialog(it, null).show() };
         }
+
+        @FormField(R.string.hide_watched_videos, FieldForm.TOGGLE, R.string.hide_watched_videos_description, 3)
+        var hideWatched: Boolean = false;
 
         @FormField(R.string.clear_channel_cache, FieldForm.BUTTON, R.string.clear_channel_cache_description, 16)
         fun clearChannelCache() {

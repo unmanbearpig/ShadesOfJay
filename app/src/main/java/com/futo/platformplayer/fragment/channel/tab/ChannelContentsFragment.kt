@@ -415,17 +415,16 @@ class ChannelContentsFragment(private val subType: String? = null) : Fragment(),
         return StateSubscriptions.instance.getSubscription(channel.url)?.getContentFilter();
     }
 
-    private fun isFilterActive(): Boolean = _contentFilter != null || _globalFilter != null || Settings.instance.channel.hideWatched;
+    private fun isFilterActive(): Boolean = _contentFilter != null || _globalFilter != null || Settings.instance.subscriptions.hideWatched;
 
     private fun applyFilter(items: List<IPlatformContent>): List<IPlatformContent> {
         if (_showAll || !isFilterActive()) return items;
         val filter = _contentFilter;
         val globalFilter = _globalFilter;
-        val hideWatched = Settings.instance.channel.hideWatched;
         return items.filter {
             if (filter != null && !filter.isAllowed(it)) return@filter false;
             if (globalFilter != null && !globalFilter.isAllowed(it)) return@filter false;
-            if (hideWatched && it is IPlatformVideo && it.duration > 0 && StateHistory.instance.isHistoryWatched(it.url, it.duration)) return@filter false;
+            if (StateHistory.instance.isHiddenAsWatched(it)) return@filter false;
             true
         };
     }

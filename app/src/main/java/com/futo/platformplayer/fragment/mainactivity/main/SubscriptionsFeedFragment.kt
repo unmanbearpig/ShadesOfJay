@@ -108,6 +108,8 @@ class SubscriptionsFeedFragment : MainFragment() {
     @SuppressLint("ViewConstructor")
     class SubscriptionsFeedView : ContentFeedView<SubscriptionsFeedFragment> {
         override val shouldShowTimeBar: Boolean get() = Settings.instance.subscriptions.progressBar
+        //The feed has its own Watched toggle.
+        override val appliesHideWatched: Boolean get() = false;
 
         var subGroup: SubscriptionGroup? = null;
 

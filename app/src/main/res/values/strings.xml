@@ -1333,7 +1333,7 @@
     <string name="channel_filter_filtered">Filtered</string>
     <string name="channel_filter_hidden_count">{count} hidden by filters</string>
     <string name="hide_watched_videos">Hide watched videos</string>
-    <string name="hide_watched_videos_description">Hide videos you watched past 70% on channel pages. Use \"All\" on the channel to show them.</string>
+    <string name="hide_watched_videos_description">Hide videos you watched past 70% on Home, Search, channel pages and video recommendations (also skipped by autoplay). Use \"All\" on a channel to show them; the subscriptions feed uses its own Watched toggle.</string>
     <string name="channel_filter_showing_all">Showing everything, filters not applied</string>
     <string name="edit">Edit</string>
     <string name="title_filters_saved">Feed filters saved, the subscriptions feed updates on next load</string>

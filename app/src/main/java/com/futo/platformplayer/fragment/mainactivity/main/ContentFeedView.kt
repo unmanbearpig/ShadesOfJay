@@ -24,6 +24,7 @@ import com.futo.platformplayer.api.media.platforms.js.models.JSWeb
 import com.futo.platformplayer.api.media.structures.IPager
 import com.futo.platformplayer.fragment.mainactivity.main.ShortView.Companion
 import com.futo.platformplayer.logging.Logger
+import com.futo.platformplayer.states.StateHistory
 import com.futo.platformplayer.states.StateMeta
 import com.futo.platformplayer.states.StateSubscriptions
 import com.futo.platformplayer.states.StatePlayer
@@ -58,10 +59,17 @@ abstract class ContentFeedView<TFragment> : FeedView<TFragment, IPlatformContent
 
     constructor(fragment: TFragment, inflater: LayoutInflater, cachedRecyclerData: RecyclerData<InsertedViewAdapterWithLoader<ContentPreviewViewHolder>, GridLayoutManager, IPager<IPlatformContent>, IPlatformContent, IPlatformContent, InsertedViewHolder<ContentPreviewViewHolder>>? = null) : super(fragment, inflater, cachedRecyclerData)
 
+    /** Whether the global "Hide watched videos" setting applies; off for feeds with their own watched control or local media. */
+    protected open val appliesHideWatched: Boolean get() = true;
+
     override fun filterResults(results: List<IPlatformContent>): List<IPlatformContent> {
         val globalFilter = StateSubscriptions.instance.globalContentFilters.getContentFilter();
+        val hideWatched = appliesHideWatched && Settings.instance.subscriptions.hideWatched;
         val visible = StateMeta.instance.filterHiddenCreators(results);
-        return if (globalFilter == null) visible else visible.filter { globalFilter.isAllowed(it) };
+        if (globalFilter == null && !hideWatched) return visible;
+        return visible.filter {
+            (globalFilter == null || globalFilter.isAllowed(it)) && !(hideWatched && StateHistory.instance.isHiddenAsWatched(it))
+        };
     }
 
     override fun createAdapter(recyclerResults: RecyclerView, context: Context, dataset: ArrayList<IPlatformContent>): InsertedViewAdapterWithLoader<ContentPreviewViewHolder> {

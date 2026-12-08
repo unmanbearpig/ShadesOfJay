@@ -1,6 +1,7 @@
 package com.futo.platformplayer.states
 
 import com.futo.platformplayer.UIDialogs
+import com.futo.platformplayer.Settings
 import com.futo.platformplayer.api.media.models.contents.IPlatformContent
 import com.futo.platformplayer.api.media.models.video.IPlatformVideo
 import com.futo.platformplayer.api.media.models.video.SerializedPlatformVideo
@@ -62,6 +63,10 @@ class StateHistory {
     }
     fun isHistoryWatched(url: String, duration: Long): Boolean {
         return getHistoryPosition(url) > duration * 0.7;
+    }
+    /** True when the global "Hide watched videos" setting is on and this video was watched past 70%. */
+    fun isHiddenAsWatched(content: IPlatformContent): Boolean {
+        return Settings.instance.subscriptions.hideWatched && content is IPlatformVideo && content.duration > 0 && isHistoryWatched(content.url, content.duration);
     }
 
     private var _lastHistoryBroadcast = "";
