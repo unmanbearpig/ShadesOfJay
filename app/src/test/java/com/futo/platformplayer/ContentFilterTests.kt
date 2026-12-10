@@ -1,9 +1,15 @@
 package com.futo.platformplayer
 
+import com.futo.platformplayer.api.media.PlatformID
+import com.futo.platformplayer.api.media.models.PlatformAuthorLink
+import com.futo.platformplayer.api.media.models.contents.IPlatformContent
+import com.futo.platformplayer.api.media.models.video.SerializedPlatformVideo
 import com.futo.platformplayer.models.ChannelContentFilters
 import com.futo.platformplayer.models.ContentFilter
 import com.futo.platformplayer.models.ContentFilterRule
 import com.futo.platformplayer.models.ContentFilterRule.Mode
+import com.futo.platformplayer.models.ContentVisibility
+import com.futo.platformplayer.models.ContentVisibility.HiddenReason
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -135,4 +141,44 @@ class ContentFilterTests {
         assertTrue(f.isAllowed("https://b", "Unknown length", null));
         assertTrue(ChannelContentFilters(mapOf()).isEmpty);
     }
+
+    @Test
+    fun videosCanBeHiddenWithoutChannelRules() {
+        val global = ContentFilter.of(listOf(ContentFilterRule("trailer")), minDurationSec = 60);
+        val watched = video("Previous episode");
+        val visibility = ContentVisibility(null, global) { it.url == watched.url };
+
+        assertEquals(HiddenReason.GLOBAL_FILTER, visibility.hiddenReason(video("Trailer")));
+        assertEquals(HiddenReason.GLOBAL_FILTER, visibility.hiddenReason(video("Short clip", duration = 30)));
+        assertEquals(HiddenReason.WATCHED, visibility.hiddenReason(watched));
+        assertNull(visibility.hiddenReason(video("New episode")));
+    }
+
+    @Test
+    fun removingAChannelRuleOnlyRevealsVideosAllowedByOtherFilters() {
+        val channel = ContentFilter.of(listOf(ContentFilterRule("episode")));
+        val global = ContentFilter.of(listOf(ContentFilterRule("trailer")));
+        val watched = video("Previous episode");
+        val isHiddenAsWatched = { item: IPlatformContent -> item.url == watched.url };
+        val currentVisibility = ContentVisibility(channel, global, isHiddenAsWatched);
+        val editedVisibility = ContentVisibility(null, global, isHiddenAsWatched);
+
+        val next = video("New episode");
+        val trailer = video("Episode trailer");
+        assertEquals(HiddenReason.CHANNEL_FILTER, currentVisibility.hiddenReason(next));
+        assertEquals(HiddenReason.CHANNEL_FILTER, currentVisibility.hiddenReason(trailer));
+        assertEquals(HiddenReason.CHANNEL_FILTER, currentVisibility.hiddenReason(watched));
+        assertNull(editedVisibility.hiddenReason(next));
+        assertEquals(HiddenReason.GLOBAL_FILTER, editedVisibility.hiddenReason(trailer));
+        assertEquals(HiddenReason.WATCHED, editedVisibility.hiddenReason(watched));
+    }
+
+    private fun video(title: String, duration: Long = 120) = SerializedPlatformVideo(
+        id = PlatformID("test", title),
+        name = title,
+        author = PlatformAuthorLink.UNKNOWN,
+        url = "https://example.com/${title.replace(' ', '-')}",
+        duration = duration,
+        viewCount = 0
+    );
 }

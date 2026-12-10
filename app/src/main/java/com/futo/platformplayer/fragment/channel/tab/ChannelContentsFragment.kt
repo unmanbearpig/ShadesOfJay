@@ -39,6 +39,7 @@ import com.futo.platformplayer.dialogs.ContentFiltersDialog
 import com.futo.platformplayer.fragment.mainactivity.main.FeedView
 import com.futo.platformplayer.logging.Logger
 import com.futo.platformplayer.models.ContentFilter
+import com.futo.platformplayer.models.ContentVisibility
 import com.futo.platformplayer.states.StateCache
 import com.futo.platformplayer.states.StateHistory
 import com.futo.platformplayer.api.media.models.video.IPlatformVideo
@@ -63,7 +64,7 @@ class ChannelContentsFragment(private val subType: String? = null) : Fragment(),
     private var _cache: FeedView.ItemCache<IPlatformContent>? = null;
     private var _channel: IPlatformChannel? = null;
     private var _results: ArrayList<IPlatformContent> = arrayListOf();
-    //Everything loaded from the pager; _results is this list with title filters applied (unless _showAll).
+    //Everything loaded from the pager; _results is this list with filters applied (unless _showAll).
     private val _allResults: ArrayList<IPlatformContent> = arrayListOf();
     private var _contentFilter: ContentFilter? = null;
     private var _globalFilter: ContentFilter? = null;
@@ -419,23 +420,21 @@ class ChannelContentsFragment(private val subType: String? = null) : Fragment(),
 
     private fun applyFilter(items: List<IPlatformContent>): List<IPlatformContent> {
         if (_showAll || !isFilterActive()) return items;
-        val filter = _contentFilter;
-        val globalFilter = _globalFilter;
-        return items.filter {
-            if (filter != null && !filter.isAllowed(it)) return@filter false;
-            if (globalFilter != null && !globalFilter.isAllowed(it)) return@filter false;
-            if (StateHistory.instance.isHiddenAsWatched(it)) return@filter false;
-            true
+        val visibility = ContentVisibility(_contentFilter, _globalFilter) {
+            StateHistory.instance.isHiddenAsWatched(it)
         };
+        return items.filter { visibility.hiddenReason(it) == null };
     }
 
-    private fun rebuildFilteredResults() {
+    private fun rebuildFilteredResults(loadMore: Boolean = true) {
         _results.clear();
         _results.addAll(applyFilter(_allResults));
         _adapterResults?.notifyDataSetChanged();
-        _autoLoadedPages = 0;
         updateFilterBar();
-        loadMoreIfFilteredTooMuch();
+        if (loadMore) {
+            _autoLoadedPages = 0;
+            loadMoreIfFilteredTooMuch();
+        }
     }
 
     //When filters hide most of a page the list can end up too short to scroll, so fetch more pages (bounded).
@@ -483,9 +482,12 @@ class ChannelContentsFragment(private val subType: String? = null) : Fragment(),
             setPadding(12.dp(res), 5.dp(res), 4.dp(res), 5.dp(res));
             setOnClickListener {
                 val channel = _channel ?: return@setOnClickListener;
-                //Not subscribed: only the global filters apply here, so edit those.
+                //On unsubscribed channels, Edit opens the global rules.
                 val sub = StateSubscriptions.instance.getSubscription(channel.url);
-                ContentFiltersDialog(ctx, sub, ArrayList(_allResults)).show();
+                _contentFilter = sub?.getContentFilter();
+                _globalFilter = StateSubscriptions.instance.globalContentFilters.getContentFilter();
+                rebuildFilteredResults(loadMore = false);
+                ContentFiltersDialog(ctx, sub, channelSamples = _allResults.toList()).show();
             };
         };
         bar.addView(label, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));

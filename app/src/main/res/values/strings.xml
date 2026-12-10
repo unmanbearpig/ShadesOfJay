@@ -1301,8 +1301,7 @@
     <string name="profile_saved_successfully">Profile saved successfully</string>
     <string name="title_filters">Feed filters</string>
     <string name="title_filters_subscription_description">Hide videos from the subscriptions feed by title (regex) or length</string>
-    <string name="title_filters_description">Filters hide this channel\'s videos from the subscriptions feed and notifications by matching titles with regular expressions. \"Hide matching\" rules remove matches. If any \"Show only matching\" rule exists, only videos matching one of them are kept. Length limits hide videos shorter or longer than set. The channel page can still show everything.</string>
-    <string name="no_title_filters">No filters yet</string>
+    <string name="no_title_filters">No title filters</string>
     <string name="add_title_filter">+ Add filter</string>
     <string name="add_title_filter_title">Add filter</string>
     <string name="edit_title_filter_title">Edit filter</string>
@@ -1327,7 +1326,9 @@
     <string name="filter_preview_loading_more">{count} videos from cache, loading the latest…</string>
     <string name="filter_preview_ready">Previewing the {count} most recent videos known for this channel</string>
     <string name="filter_preview_empty">No videos of this channel to preview yet</string>
-    <string name="filter_hidden">Hidden</string>
+    <string name="filter_hidden_by_channel">Hidden by channel filters</string>
+    <string name="filter_hidden_by_global">Hidden by global filters</string>
+    <string name="filter_hidden_as_watched">Hidden as watched</string>
     <string name="filter_shown">Shown</string>
     <string name="channel_filter_all">All</string>
     <string name="channel_filter_filtered">Filtered</string>
@@ -1346,7 +1347,6 @@
     <string name="global_filters">Global feed filters</string>
     <string name="global_filters_scope">All subscriptions</string>
     <string name="global_filters_settings_description">Hide videos from every channel in the subscriptions feed by title (regex) or length</string>
-    <string name="global_filters_description">Global filters hide videos of every channel from the subscriptions feed and notifications, on top of each channel\'s own filters. \"Hide matching\" rules remove matches. If any \"Show only matching\" rule exists, only videos matching one of them are kept. Length limits hide videos shorter or longer than set.</string>
     <string name="global_filter_preview_ready">Previewing the {count} most recent cached videos from your subscriptions</string>
     <string name="global_filter_preview_empty">No cached subscription videos to preview yet</string>
     <string name="import_downloads">Import downloads from folder</string>

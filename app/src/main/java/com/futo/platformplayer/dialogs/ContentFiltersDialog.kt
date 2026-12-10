@@ -38,8 +38,11 @@ import com.futo.platformplayer.dp
 import com.futo.platformplayer.logging.Logger
 import com.futo.platformplayer.models.ContentFilter
 import com.futo.platformplayer.models.ContentFilterRule
+import com.futo.platformplayer.models.ContentVisibility
+import com.futo.platformplayer.models.ContentVisibility.HiddenReason
 import com.futo.platformplayer.models.Subscription
 import com.futo.platformplayer.states.StateCache
+import com.futo.platformplayer.states.StateHistory
 import com.futo.platformplayer.states.StatePlatform
 import com.futo.platformplayer.states.StateSubscriptions
 import com.futo.platformplayer.toHumanNowDiffString
@@ -52,13 +55,13 @@ import kotlinx.coroutines.withContext
 
 /**
  * Edits a subscription's regex title filters and length limits, or the global ones when [subscription] is null.
- * Both the rule list and the rule editor preview their effect live against the channel's cached and most recent
- * videos (global: the cached subscriptions feed).
+ * From a channel page, both previews use the loaded videos and all active filters. Elsewhere they preview the
+ * rules being edited using cached and recent channel videos or, for global rules, the cached subscriptions feed.
  */
 class ContentFiltersDialog(
     context: Context,
     private val subscription: Subscription?,
-    private val initialSamples: List<IPlatformContent> = listOf(),
+    private val channelSamples: List<IPlatformContent>? = null,
     private val onSaved: (() -> Unit)? = null
 ) : AlertDialog(context) {
     private val _scope = CoroutineScope(SupervisorJob() + Dispatchers.Main);
@@ -67,7 +70,7 @@ class ContentFiltersDialog(
 
     private val _global = StateSubscriptions.instance.globalContentFilters;
     private val _rules: MutableList<ContentFilterRule> = (subscription?.contentFilters ?: _global.rules).toMutableList();
-    private var _samples: List<IPlatformContent> = listOf();
+    private var _samples: List<IPlatformContent> = channelSamples.orEmpty();
     //Parsed length limits in seconds (0 = none), null while the field holds an invalid value.
     private var _minDuration: Long? = subscription?.minDurationSeconds ?: _global.minDurationSeconds;
     private var _maxDuration: Long? = subscription?.maxDurationSeconds ?: _global.maxDurationSeconds;
@@ -130,8 +133,6 @@ class ContentFiltersDialog(
         _textConfirm = findViewById(R.id.text_confirm);
 
         findViewById<TextView>(R.id.text_channel).text = subscription?.channel?.name ?: context.getString(R.string.global_filters_scope);
-        findViewById<TextView>(R.id.text_description).text = context.getString(
-            if (subscription != null) R.string.title_filters_description else R.string.global_filters_description);
 
         val recycler = findViewById<RecyclerView>(R.id.recycler_preview);
         recycler.layoutManager = LinearLayoutManager(context);
@@ -294,9 +295,18 @@ class ContentFiltersDialog(
         return error == null;
     }
 
-    /** The filter for [rules] with the current length limits; invalid length fields count as no limit. */
-    private fun filterFor(rules: List<ContentFilterRule>): ContentFilter? =
-        ContentFilter.of(rules, _minDuration ?: 0, _maxDuration ?: 0);
+    private fun previewVisibility(rules: List<ContentFilterRule>): ContentVisibility {
+        val editedFilter = ContentFilter.of(rules, _minDuration ?: 0, _maxDuration ?: 0);
+        val channelFilter = if (subscription != null) editedFilter else null;
+        val globalFilter = when {
+            subscription == null -> editedFilter
+            channelSamples != null -> _global.getContentFilter()
+            else -> null
+        };
+        return ContentVisibility(channelFilter, globalFilter) {
+            channelSamples != null && StateHistory.instance.isHiddenAsWatched(it)
+        };
+    }
 
     private fun save() {
         if (!parseLengths()) {
@@ -349,14 +359,15 @@ class ContentFiltersDialog(
         _textLengthCount.text = if (lengthFilter == null || samples.isEmpty()) ""
             else context.getString(R.string.filter_rule_hides).replace("{count}", samples.count { !lengthFilter.isAllowed(it) }.toString());
 
-        val filter = filterFor(_rules);
+        val visibility = previewVisibility(_rules);
         val rows = ArrayList<PreviewRow>();
         var hiddenCount = 0;
         for (item in samples) {
-            val hidden = filter?.isAllowed(item) == false;
+            val hiddenReason = visibility.hiddenReason(item);
+            val hidden = hiddenReason != null;
             if (hidden) hiddenCount++;
             if (_onlyHidden && !hidden) continue;
-            rows.add(PreviewRow(item.name, subtextFor(item, hidden), hidden, hidden));
+            rows.add(PreviewRow(item.name, subtextFor(item, hiddenReason), hidden, hidden));
         }
         _textPreviewSummary.text = context.getString(R.string.filter_preview_effect)
             .replace("{shown}", (samples.size - hiddenCount).toString())
@@ -376,7 +387,7 @@ class ContentFiltersDialog(
             _textError.visibility = View.GONE;
         }
 
-        val filter = filterFor(rulesWithDraft(draft));
+        val visibility = previewVisibility(rulesWithDraft(draft));
         val highlightColor = ContextCompat.getColor(context, R.color.colorPrimary);
         val samples = _samples;
         val rows = ArrayList<PreviewRow>();
@@ -386,7 +397,8 @@ class ContentFiltersDialog(
             val title = item.name;
             val matches = regex?.findAll(title)?.filter { it.range.last >= it.range.first }?.toList() ?: listOf();
             val isMatch = regex != null && (matches.isNotEmpty() || regex.containsMatchIn(title));
-            val hidden = filter?.isAllowed(item) == false;
+            val hiddenReason = visibility.hiddenReason(item);
+            val hidden = hiddenReason != null;
             if (isMatch) matchedCount++;
             if (hidden) hiddenCount++;
             if (_onlyMatches && !isMatch) continue;
@@ -400,7 +412,7 @@ class ContentFiltersDialog(
                     setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
             };
-            rows.add(PreviewRow(text, subtextFor(item, hidden), hidden, !isMatch));
+            rows.add(PreviewRow(text, subtextFor(item, hiddenReason), hidden, !isMatch));
         }
         _textPreviewSummary.text = context.getString(R.string.filter_preview_matches)
             .replace("{matched}", matchedCount.toString())
@@ -409,12 +421,18 @@ class ContentFiltersDialog(
         _adapter.setRows(rows);
     }
 
-    private fun subtextFor(item: IPlatformContent, hidden: Boolean): String {
+    private fun subtextFor(item: IPlatformContent, hiddenReason: HiddenReason?): String {
         val parts = ArrayList<String>();
         if (subscription == null) parts.add(item.author.name);
         ContentFilter.durationOf(item)?.let { parts.add(ContentFilter.formatDuration(it)) };
         item.datetime?.let { parts.add("${it.toHumanNowDiffString()} ago") };
-        parts.add(context.getString(if (hidden) R.string.filter_hidden else R.string.filter_shown));
+        val status = when (hiddenReason) {
+            HiddenReason.CHANNEL_FILTER -> R.string.filter_hidden_by_channel
+            HiddenReason.GLOBAL_FILTER -> R.string.filter_hidden_by_global
+            HiddenReason.WATCHED -> R.string.filter_hidden_as_watched
+            null -> R.string.filter_shown
+        };
+        parts.add(context.getString(status));
         return parts.joinToString(" · ");
     }
 
@@ -464,7 +482,11 @@ class ContentFiltersDialog(
     }
 
     private fun loadSamples() {
-        mergeSamples(initialSamples);
+        if (channelSamples != null) {
+            if (_samples.isEmpty()) _textPreviewStatus.setText(R.string.filter_preview_empty)
+            else _textPreviewStatus.visibility = View.GONE;
+            return;
+        }
         _textPreviewStatus.text = context.getString(R.string.filter_preview_loading);
         if (subscription == null) {
             _scope.launch {
