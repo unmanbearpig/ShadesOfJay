@@ -10,12 +10,13 @@ The fork is based on Grayjay master from 2026-12-11. Upstream's README follows [
 
 Start a download, open the Downloads tab and tap the video under Downloading. It plays from the part that is already on the device. Opening the same video from a feed or from search does the same.
 
-- Seeking works across the whole video. If you seek to a part that has not arrived yet, the download jumps there and playback continues when those segments land.
+- Seeking works across the whole video. If you seek to a part that has not arrived yet, the download jumps there and playback continues when that part lands.
 - When the download finishes, the player keeps reading the same file. Playback goes on without a gap or a reload, and from then on the video plays offline.
-- A download that fails or gets interrupted continues from the segments it already has. Upstream starts it again from zero.
-- Segments download in parallel, up to 6 at once. Settings > Downloads > ByteRange Concurrency sets the number.
+- The seek bar shows what is on the device. Downloaded stretches ahead of the playhead are white, and played stretches that are missing are dark.
+- A download that fails or gets interrupted continues from the parts it already has. Upstream starts it again from zero.
+- Parts download in parallel, up to 6 at once. Settings > Downloads > ByteRange Concurrency sets the number.
 
-This works for HLS downloads, which covers Twitch VODs. YouTube downloads play after they finish, as in upstream.
+This works for HLS downloads, which covers Twitch VODs, and for video and audio files that a server sends in byte ranges, which covers the direct streams of the YouTube plugin. When the YouTube plugin gives a video only as UMP streams, that video plays after its download finishes, as in upstream.
 
 ### Download videos you watch
 
@@ -27,9 +28,11 @@ The Downloads tab marks these downloads "Auto". The app deletes them again by th
 - With more free space, it deletes a download once you watched the video and did not touch it for a day.
 - When a new video does not fit, it deletes the automatic downloads you touched longest ago to make room. A video that still does not fit streams as usual.
 
+When the app does not download a video you open, a message on screen says why, for example how much space the video needs and how much is free.
+
 The app applies the rules when you leave a video and when it starts. A video open in the player is never deleted. Keep in the Downloads tab turns an automatic download into a normal one, and so does downloading the video by hand.
 
-The download service runs the download of the video you are watching next to the one already in progress, so the video you watch does not wait behind the queue.
+The download service runs the download of the video you are watching next to the one already in progress, so the video you watch does not wait behind the queue. If that download fails, the service starts it again, up to 5 times.
 
 ### How it works
 
@@ -37,7 +40,9 @@ Upstream downloads every HLS segment and then has FFmpeg merge them into an MP4.
 
 ShadesOfJay keeps the segments as the server delivers them. `HlsSegmentStore` appends each decrypted segment to one data file and records its position in an index file next to it, so segments can arrive in any order. `LocalHlsDataSource` gives the player a playlist of the complete video and makes it wait on any segment that is missing. The segment the player waits on is the next one the downloader fetches. FFmpeg takes no part in the download, so finishing a download changes nothing on disk.
 
-Export remuxes a stored download to MP4.
+A plain file downloads in byte ranges. `PartialFileStore` writes each range at its final position in the file and lists the stored ranges in a `.parts` file next to it. `PartialFileDataSource` gives the player the file and makes it wait at a range that is missing, and the downloader fetches that range next. When the last range arrives, the store deletes the `.parts` file and an ordinary video file remains.
+
+Export remuxes a stored HLS download to MP4.
 
 ## Other changes
 
@@ -49,6 +54,7 @@ Export remuxes a stored download to MP4.
 - Fixed the "Video file missing after download" failure. The startup cleanup deleted files that a running download was still writing.
 - Fixed HLS downloads that failed on playlists whose dates have no time zone, which Twitch sends for uploaded videos.
 - Removing an unfinished download deletes its partial files.
+- Delete played in the Downloads tab deletes every downloaded video you watched to the end, after it shows how many and how large they are. A video counts as watched to the end when the watch history has it in the last tenth or the last 30 seconds. The video open in the player and videos of downloaded playlists stay.
 
 ### Feed filters
 
