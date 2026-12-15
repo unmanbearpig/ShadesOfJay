@@ -685,11 +685,6 @@ class VideoDownload {
         }
     }
 
-    /**
-     * This download as a downloaded video that plays what is stored so far, or null while it has
-     * nothing that plays before the download is complete (only HLS segment stores do). [details]
-     * stands in for the video's details while the download has none.
-     */
     /** Whether the files hold the whole video already, true only for downloads stored as HLS segments. */
     fun isStoredCompletely(): Boolean {
         val files = listOfNotNull(videoFilePath, audioFilePath).map { File(it) };
@@ -697,37 +692,56 @@ class VideoDownload {
     }
     /** Bytes this download has on disk so far. */
     fun storedBytes(): Long {
-        return listOfNotNull(videoFilePath, audioFilePath).sumOf { File(it).length() };
+        return listOfNotNull(videoFilePath, audioFilePath).sumOf {
+            val file = File(it);
+            // A partial file is as long as its last byte reaches, with holes before it
+            PartialFileStore.open(file)?.presentBytes ?: file.length();
+        };
     }
     /** Size by bitrate and duration, 0 when the sources do not tell a bitrate. */
     fun estimatedSize(): Long {
-        val bitrate = (videoSource?.bitrate ?: 0).toLong() + (audioSource?.bitrate ?: 0).toLong();
+        val bitrate = (videoSourceToUse?.bitrate ?: 0).toLong() + (audioSourceToUse?.bitrate ?: overrideResultAudioSource?.bitrate ?: 0).toLong();
         return bitrate * videoEither.duration / 8;
     }
 
+    /**
+     * This download as a downloaded video that plays what is stored so far, or null while it has
+     * nothing that plays before the download is complete. HLS segment stores and files that
+     * download in ranges do. [details] stands in for the video's details while the download has none.
+     */
     fun toPartialLocal(details: IPlatformVideoDetails): VideoLocal? {
         val videoFile = videoFilePath?.let { File(it) };
         val audioFile = audioFilePath?.let { File(it) };
         if(videoFile == null && audioFile == null)
             return null;
         // Every track has to be playable, a video without its audio is of no use
-        if(listOfNotNull(videoFile, audioFile).any { !HlsSegmentStore.isStore(it) })
-            return null;
+        for(file in listOfNotNull(videoFile, audioFile)) {
+            if(HlsSegmentStore.isStore(file))
+                continue;
+            // A file in ranges plays once its start is there, that is where its headers are
+            val store = PartialFileStore.open(file) ?: return null;
+            if(store.presentEnd(0) <= 0)
+                return null;
+        }
 
         val local = VideoLocal(videoDetails ?: SerializedPlatformVideoDetails.fromVideo(details, listOf()), null);
         if(videoFile != null) {
-            val source = videoSource;
+            val source = videoSourceToUse;
+            val isHls = HlsSegmentStore.isStore(videoFile);
             local.videoSource.add(if(source != null)
-                LocalVideoSource.fromSource(source, videoFile.absolutePath, videoFile.length())
+                LocalVideoSource.fromSource(source, videoFile.absolutePath, videoFile.length(), videoOverrideContainer)
             else
-                LocalVideoSource(targetVideoName ?: "Download", videoFile.absolutePath, videoFile.length(), 0, 0, details.duration, HLS_CONTAINER));
+                LocalVideoSource(targetVideoName ?: "Download", videoFile.absolutePath, videoFile.length(), 0, 0, details.duration,
+                    if(isHls) HLS_CONTAINER else "video/" + videoFile.extension));
         }
         if(audioFile != null) {
-            val source = audioSource;
+            val source = overrideResultAudioSource ?: audioSourceToUse;
+            val isHls = HlsSegmentStore.isStore(audioFile);
             local.audioSource.add(if(source != null)
-                LocalAudioSource.fromSource(source, audioFile.absolutePath, audioFile.length())
+                LocalAudioSource.fromSource(source, audioFile.absolutePath, audioFile.length(), audioOverrideContainer)
             else
-                LocalAudioSource(targetAudioName ?: "Download", audioFile.absolutePath, audioFile.length(), targetBitrate?.toInt() ?: 0, HLS_CONTAINER));
+                LocalAudioSource(targetAudioName ?: "Download", audioFile.absolutePath, audioFile.length(), targetBitrate?.toInt() ?: 0,
+                    if(isHls) HLS_CONTAINER else "audio/" + audioFile.extension));
         }
         local.groupID = groupID;
         local.groupType = groupType;
@@ -737,7 +751,8 @@ class VideoDownload {
 
     /**
      * Deletes the video and audio files this download has written so far. With [keepResumable],
-     * files that a later attempt can continue from (HLS segment stores) are left in place.
+     * files that a later attempt can continue from (HLS segment stores and files in ranges) are
+     * left in place.
      */
     fun deleteFiles(keepResumable: Boolean = false) {
         for(path in listOfNotNull(videoFilePath, audioFilePath)) {
@@ -746,6 +761,12 @@ class VideoDownload {
                 if(!keepResumable) {
                     Logger.i(TAG, "Deleting partial download ${file.name}");
                     HlsSegmentStore.delete(file);
+                }
+            }
+            else if(PartialFileStore.isStore(file)) {
+                if(!keepResumable) {
+                    Logger.i(TAG, "Deleting partial download ${file.name}");
+                    PartialFileStore.delete(file);
                 }
             }
             else if(file.exists()) {
@@ -1546,35 +1567,46 @@ class VideoDownload {
     }
 
     private fun downloadFileSource(name: String, client: ManagedHttpClient, modifier: IRequestModifier?, videoUrl: String, targetFile: File, onProgress: (Long, Long, Long) -> Unit): Long {
-        if(targetFile.exists())
-            targetFile.delete();
+        val head = client.tryHead(videoUrl, modifier);
+        val relatedPlugin = (video?.url ?: videoDetails?.url)?.let { StatePlatform.instance.getContentClient(it) }?.let { if(it is JSClient) it else null };
+        if(Settings.instance.downloads.byteRangeDownload && head?.containsKey("accept-ranges") == true && head.containsKey("content-length"))
+        {
+            val maxParallel = if(relatedPlugin != null && relatedPlugin.config.maxDownloadParallelism > 0)
+                relatedPlugin.config.maxDownloadParallelism else 99;
+            val concurrency = Math.min(maxParallel, Settings.instance.downloads.getByteRangeThreadCount());
+            Logger.i(TAG, "Download $name ByteRange Parallel (${concurrency}): " + videoUrl);
+            val sourceLength = head["content-length"]!!.toLong();
+            // Tells a later attempt whether what is stored is still the same file. The url is of
+            // no use for that, sources hand out a new one every time
+            val storeKey = "file $sourceLength ${head["last-modified"] ?: ""} ${head["etag"] ?: ""}".replace('\n', ' ').replace('\r', ' ');
+            try {
+                downloadSource_RangesToStore(name, client, modifier, videoUrl, targetFile, sourceLength, storeKey, 1024*512, concurrency, onProgress);
+            }
+            catch(ioex: IOException) {
+                // The store stays on disk, the next attempt continues from it
+                if(ioex.message?.contains("ENOSPC") ?: false)
+                    throw Exception("Not enough space on device", ioex);
+                else
+                    throw ioex;
+            }
+            Logger.i(TAG, "$name downloadSource Finished");
+            return sourceLength;
+        }
 
+        // Without ranges the file comes in one piece from the start, a partial one is of no use
+        PartialFileStore.delete(targetFile);
         targetFile.createNewFile();
 
         val sourceLength: Long?;
         val fileStream = FileOutputStream(targetFile);
 
         try {
-            val head = client.tryHead(videoUrl, modifier);
-            val relatedPlugin = (video?.url ?: videoDetails?.url)?.let { StatePlatform.instance.getContentClient(it) }?.let { if(it is JSClient) it else null };
-            if(Settings.instance.downloads.byteRangeDownload && head?.containsKey("accept-ranges") == true && head.containsKey("content-length"))
-            {
-                val maxParallel = if(relatedPlugin != null && relatedPlugin.config.maxDownloadParallelism > 0)
-                    relatedPlugin.config.maxDownloadParallelism else 99;
-                val concurrency = Math.min(maxParallel, Settings.instance.downloads.getByteRangeThreadCount());
-                Logger.i(TAG, "Download $name ByteRange Parallel (${concurrency}): " + videoUrl);
-                sourceLength = head["content-length"]!!.toLong();
-                onProgress(sourceLength, 0, 0);
-                downloadSource_Ranges(name, client, modifier, fileStream, videoUrl, sourceLength, 1024*512, concurrency, onProgress);
-            }
-            else {
-                Logger.i(TAG, "Download $name Sequential");
-                try {
-                    sourceLength = downloadSource_Sequential(client, modifier, fileStream, videoUrl, null, 0, onProgress);
-                } catch (e: Throwable) {
-                    Logger.w(TAG, "Failed to download sequentially (url = $videoUrl)")
-                    throw e
-                }
+            Logger.i(TAG, "Download $name Sequential");
+            try {
+                sourceLength = downloadSource_Sequential(client, modifier, fileStream, videoUrl, null, 0, onProgress);
+            } catch (e: Throwable) {
+                Logger.w(TAG, "Failed to download sequentially (url = $videoUrl)")
+                throw e
             }
 
             Logger.i(TAG, "$name downloadSource Finished");
@@ -1596,6 +1628,97 @@ class VideoDownload {
             fileStream.close();
         }
         return sourceLength!!;
+    }
+
+    /**
+     * Downloads [url] in ranges into a [PartialFileStore] at [targetFile], every range at its place
+     * in the file. What an earlier attempt stored is kept, and when a player waits for a part of
+     * the file the download goes on from there.
+     */
+    private fun downloadSource_RangesToStore(name: String, client: ManagedHttpClient, modifier: IRequestModifier?, url: String, targetFile: File, sourceLength: Long, storeKey: String, rangeSize: Int, concurrency: Int, onProgress: (Long, Long, Long) -> Unit) {
+        val store = PartialFileStore.openOrCreate(targetFile, storeKey);
+        val pool = ForkJoinPool(concurrency);
+        store.beginWriting();
+        try {
+            store.setTotalLength(sourceLength);
+            if(store.presentBytes > 0)
+                Logger.i(TAG, "Download $name continues with ${store.presentBytes * 100 / sourceLength.coerceAtLeast(1)}% already stored");
+            onProgress(sourceLength, store.presentBytes, 0);
+
+            val rangeVariance = 1024 * 64;
+            var readSinceLastSpeedTest: Long = 0;
+            var timeSinceLastSpeedTest: Long = System.currentTimeMillis();
+            var lastSpeed: Long = 0;
+            var reqCount = -1;
+            var cursor = 0L;
+
+            while(store.presentBytes < sourceLength) {
+                if(isCancelled)
+                    throw CancellationException("Cancelled", null);
+                reqCount++;
+
+                val demand = store.takeDemand();
+                if(demand >= 0) {
+                    Logger.i(TAG, "Download $name moves to ${demand * 100 / sourceLength}%, a player waits there");
+                    cursor = demand;
+                }
+
+                val ranges = ArrayList<LongRange>();
+                var position = cursor;
+                while(ranges.size < concurrency) {
+                    val toRead = rangeSize + ThreadLocalRandom.current().nextInt(rangeVariance * -1, rangeVariance);
+                    val range = store.nextMissing(position, sourceLength, toRead.toLong()) ?: break;
+                    ranges.add(range);
+                    position = range.last + 1;
+                }
+                if(ranges.isEmpty()) {
+                    // Nothing is missing after this point, what is left lies before it
+                    if(cursor == 0L)
+                        throw IllegalStateException("Download $name has bytes missing that it can't find");
+                    cursor = 0;
+                    continue;
+                }
+                if(reqCount % 20 == 0)
+                    Logger.i(TAG, "Download ${name} Batch #${reqCount} [${concurrency}] (${lastSpeed.toHumanBytesSpeed()})");
+
+                val tasks = ranges.map { range ->
+                    pool.submit<Triple<ByteArray, Long, Long>> { requestByteRange(client, modifier, url, range.first, range.last) }
+                };
+                var failure: Throwable? = null;
+                for(task in tasks) {
+                    try {
+                        val result = task.get();
+                        val length = ((result.third - result.second) + 1).toInt();
+                        if(result.first.size < length)
+                            throw IOException("Range ${result.second}-${result.third} came back with ${result.first.size} bytes");
+                        // What arrived is kept, also when another range of the batch failed
+                        store.write(result.second, if(result.first.size == length) result.first else result.first.copyOf(length));
+                        readSinceLastSpeedTest += length;
+                    }
+                    catch(ex: Throwable) {
+                        if(failure == null)
+                            failure = if(ex is ExecutionException) ex.cause ?: ex else ex;
+                    }
+                }
+                failure?.let { throw it };
+                cursor = position;
+
+                val now = System.currentTimeMillis();
+                val timeSince = now - timeSinceLastSpeedTest;
+                if(timeSince >= 500) {
+                    lastSpeed = (readSinceLastSpeedTest / (timeSince / 1000.0)).toLong();
+                    readSinceLastSpeedTest = 0;
+                    timeSinceLastSpeedTest = now;
+                }
+                onProgress(sourceLength, store.presentBytes, lastSpeed);
+            }
+            store.finish();
+            onProgress(sourceLength, sourceLength, 0);
+        }
+        finally {
+            pool.shutdownNow();
+            store.endWriting();
+        }
     }
 
     data class DecryptionInfo(
@@ -1767,81 +1890,6 @@ class VideoDownload {
         onProgress(sourceLength, totalRead, 0)
         return sourceLength
     }*/
-    private fun downloadSource_Ranges(name: String, client: ManagedHttpClient, modifier: IRequestModifier?, fileStream: FileOutputStream, url: String, sourceLength: Long, rangeSize: Int, concurrency: Int = 1, onProgress: (Long, Long, Long) -> Unit) {
-        val progressRate: Int = 4096 * 5;
-        var lastProgressCount: Int = 0;
-        val speedRate: Int = 4096 * 5;
-        var readSinceLastSpeedTest: Long = 0;
-        var timeSinceLastSpeedTest: Long = System.currentTimeMillis();
-
-        var lastSpeed: Long = 0;
-
-        var reqCount = -1;
-        var totalRead: Long = 0;
-
-        val pool = ForkJoinPool(concurrency);
-
-        try {
-            while(totalRead < sourceLength) {
-                reqCount++;
-
-                Logger.i(TAG, "Download ${name} Batch #${reqCount} [${concurrency}] (${lastSpeed.toHumanBytesSpeed()})");
-
-                val byteRangeResults = requestByteRangeParallel(client, pool, modifier, url, sourceLength, concurrency, totalRead,
-                    rangeSize, 1024 * 64);
-
-                for(byteRange in byteRangeResults) {
-                    val read = ((byteRange.third - byteRange.second) + 1).toInt();
-
-                    fileStream.write(byteRange.first, 0, read);
-
-                    totalRead += read;
-                    readSinceLastSpeedTest += read;
-                }
-
-                if(readSinceLastSpeedTest > speedRate) {
-                    val lastSpeedTime = timeSinceLastSpeedTest;
-                    timeSinceLastSpeedTest = System.currentTimeMillis();
-                    val timeSince = timeSinceLastSpeedTest - lastSpeedTime;
-                    if(timeSince > 0)
-                        lastSpeed = (readSinceLastSpeedTest / (timeSince / 1000.0)).toLong();
-                    readSinceLastSpeedTest = 0;
-                }
-                if(totalRead / progressRate > lastProgressCount) {
-                    onProgress(sourceLength, totalRead, lastSpeed);
-                    lastProgressCount++;
-                }
-
-                if(isCancelled)
-                    throw CancellationException("Cancelled", null);
-            }
-        } finally {
-            pool.shutdownNow();
-        }
-        onProgress(sourceLength, totalRead, 0);
-    }
-
-    private fun requestByteRangeParallel(client: ManagedHttpClient, pool: ForkJoinPool, modifier: IRequestModifier?, url: String, totalLength: Long, concurrency: Int, rangePosition: Long, rangeSize: Int, rangeVariance: Int = -1): List<Triple<ByteArray, Long, Long>> {
-        val tasks = mutableListOf<ForkJoinTask<Triple<ByteArray, Long, Long>>>();
-        var readPosition = rangePosition;
-        for(i in 0 until concurrency) {
-            if(readPosition >= totalLength - 1)
-                continue;
-
-            val toRead = rangeSize + (if(rangeVariance >= 1) ThreadLocalRandom.current().nextInt(rangeVariance * -1, rangeVariance) else 0);
-            val rangeStart = readPosition;
-            val rangeEnd = if(rangeStart + toRead > totalLength)
-                totalLength - 1;
-            else readPosition + toRead;
-
-            tasks.add(pool.submit<Triple<ByteArray, Long, Long>> {
-                return@submit requestByteRange(client, modifier, url, rangeStart, rangeEnd);
-            });
-            readPosition = rangeEnd + 1;
-        }
-
-        return tasks.map { it.get() };
-    }
     private fun requestByteRange(client: ManagedHttpClient, modifier: IRequestModifier?, url: String, rangeStart: Long, rangeEnd: Long): Triple<ByteArray, Long, Long> {
         var retryCount = 0
         var lastException: Throwable? = null;
@@ -1894,6 +1942,8 @@ class VideoDownload {
                 throw IllegalStateException("Video file missing after download");
             if(HlsSegmentStore.isStore(expectedFile) && HlsSegmentStore.open(expectedFile)?.isComplete != true)
                 throw IllegalStateException("Video download is incomplete");
+            if(PartialFileStore.isStore(expectedFile))
+                throw IllegalStateException("Video download is incomplete");
             if (videoSource?.container != "application/vnd.apple.mpegurl") {
                 if (expectedFile.length() != videoFileSize)
                     throw IllegalStateException("Expected size [${videoFileSize}], but found ${expectedFile.length()}");
@@ -1906,6 +1956,8 @@ class VideoDownload {
             if(!expectedFile.exists())
                 throw IllegalStateException("Audio file missing after download");
             if(HlsSegmentStore.isStore(expectedFile) && HlsSegmentStore.open(expectedFile)?.isComplete != true)
+                throw IllegalStateException("Audio download is incomplete");
+            if(PartialFileStore.isStore(expectedFile))
                 throw IllegalStateException("Audio download is incomplete");
             if (audioSource?.container != "application/vnd.apple.mpegurl") {
                 if (expectedFile.length() != audioFileSize)

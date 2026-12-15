@@ -39,6 +39,8 @@ import com.futo.platformplayer.models.PlaylistDownloaded
 import com.futo.platformplayer.services.DownloadService
 import com.futo.platformplayer.api.media.models.streams.VideoUnMuxedSourceDescriptor
 import com.futo.platformplayer.api.media.models.streams.sources.IHLSManifestSource
+import com.futo.platformplayer.helpers.VideoHelper
+import com.futo.platformplayer.api.media.models.streams.sources.IHLSManifestAudioSource
 import com.futo.platformplayer.downloads.AutoDownloadInfo
 import com.futo.platformplayer.downloads.AutoDownloadPolicy
 import kotlinx.coroutines.delay
@@ -213,10 +215,16 @@ class StateDownloads {
             if(pixels <= 0)
                 pixels = 1920 * 1080;
 
+            // Separate audio downloads along with the video, in the quality downloads use
+            val descriptor = video.video;
+            val bitrate = if(descriptor is VideoUnMuxedSourceDescriptor && descriptor.audioSources.isNotEmpty())
+                (if(Settings.instance.downloads.isHighBitrateDefault()) 9999999L else 1L)
+            else null;
+
             val now = System.currentTimeMillis();
-            val download = VideoDownload(video, pixels.toLong(), null);
+            val download = VideoDownload(video, pixels.toLong(), bitrate);
             download.auto = AutoDownloadInfo(now, now, 0);
-            // An HLS manifest downloads from its url alone, so the details at hand will do
+            // The player just fetched these details, the first attempt has no need to fetch them again
             download.fetchedDetails = video;
             _downloading.save(download);
             Logger.i(TAG, "Automatic download of [${video.name}] started");
@@ -231,12 +239,18 @@ class StateDownloads {
             return false;
         }
     }
-    /** Downloads of these videos are stored as HLS segments, which play before they are complete. */
+    /**
+     * Whether a download of [video] plays before it is complete: HLS is stored as segments, and
+     * plain files download in ranges that go straight to their place in the file.
+     */
     private fun canPlayWhileDownloading(video: IPlatformVideoDetails): Boolean {
         val descriptor = video.video;
-        if(descriptor is VideoUnMuxedSourceDescriptor)
+        if(descriptor.videoSources.isEmpty())
             return false;
-        return descriptor.videoSources.isNotEmpty() && descriptor.videoSources.all { it is IHLSManifestSource };
+        val videoPlays = descriptor.videoSources.all { VideoHelper.isDownloadable(it) && (it is IHLSManifestSource || it is IVideoUrlSource) };
+        val audioPlays = descriptor !is VideoUnMuxedSourceDescriptor
+            || descriptor.audioSources.all { VideoHelper.isDownloadable(it) && (it is IHLSManifestAudioSource || it is IAudioUrlSource) };
+        return videoPlays && audioPlays;
     }
 
     /**

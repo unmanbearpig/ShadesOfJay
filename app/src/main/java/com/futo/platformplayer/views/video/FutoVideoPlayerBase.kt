@@ -74,7 +74,9 @@ import com.futo.platformplayer.api.media.platforms.js.models.sources.JSUMPSource
 import com.futo.platformplayer.api.http.ManagedHttpClient
 import com.futo.platformplayer.sabr.media3.SabrMediaSource
 import com.futo.platformplayer.downloads.HlsSegmentStore
+import com.futo.platformplayer.downloads.PartialFileStore
 import com.futo.platformplayer.views.video.datasources.LocalHlsDataSource
+import com.futo.platformplayer.views.video.datasources.PartialFileDataSource
 import com.futo.platformplayer.api.media.platforms.js.models.sources.JSHLSManifestAudioSource
 import com.futo.platformplayer.api.media.platforms.js.models.sources.JSSource
 import com.futo.platformplayer.api.media.platforms.js.models.sources.JSVideoUrlRangeSource
@@ -598,6 +600,13 @@ abstract class FutoVideoPlayerBase : RelativeLayout {
                 .createMediaSource(MediaItem.fromUri(LocalHlsDataSource.PLAYLIST_URI));
             return;
         }
+        // A file that is still downloading plays from what it has, the reads wait for the rest
+        val partialStore = PartialFileStore.open(file);
+        if(partialStore != null) {
+            _lastVideoMediaSource = ProgressiveMediaSource.Factory(PartialFileDataSource.Factory(partialStore))
+                .createMediaSource(MediaItem.fromUri(Uri.fromFile(file)));
+            return;
+        }
         _lastVideoMediaSource = ProgressiveMediaSource.Factory(DefaultDataSource.Factory(context))
             .createMediaSource(MediaItem.fromUri(Uri.fromFile(file)));
     }
@@ -903,6 +912,12 @@ abstract class FutoVideoPlayerBase : RelativeLayout {
         if(hlsStore != null) {
             _lastAudioMediaSource = HlsMediaSource.Factory(LocalHlsDataSource.Factory(hlsStore))
                 .createMediaSource(MediaItem.fromUri(LocalHlsDataSource.PLAYLIST_URI));
+            return;
+        }
+        val partialStore = PartialFileStore.open(file);
+        if(partialStore != null) {
+            _lastAudioMediaSource = ProgressiveMediaSource.Factory(PartialFileDataSource.Factory(partialStore))
+                .createMediaSource(MediaItem.fromUri(Uri.fromFile(file)));
             return;
         }
         _lastAudioMediaSource = ProgressiveMediaSource.Factory(DefaultDataSource.Factory(context))
