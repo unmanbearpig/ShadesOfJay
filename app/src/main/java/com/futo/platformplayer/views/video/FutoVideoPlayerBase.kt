@@ -73,6 +73,8 @@ import com.futo.platformplayer.api.media.platforms.js.models.sources.JSDashManif
 import com.futo.platformplayer.api.media.platforms.js.models.sources.JSUMPSource
 import com.futo.platformplayer.api.http.ManagedHttpClient
 import com.futo.platformplayer.sabr.media3.SabrMediaSource
+import com.futo.platformplayer.downloads.HlsSegmentStore
+import com.futo.platformplayer.views.video.datasources.LocalHlsDataSource
 import com.futo.platformplayer.api.media.platforms.js.models.sources.JSHLSManifestAudioSource
 import com.futo.platformplayer.api.media.platforms.js.models.sources.JSSource
 import com.futo.platformplayer.api.media.platforms.js.models.sources.JSVideoUrlRangeSource
@@ -589,6 +591,13 @@ abstract class FutoVideoPlayerBase : RelativeLayout {
         val file = File(videoSource.filePath);
         if(!file.exists())
             throw IllegalArgumentException("File for this video does not exist");
+        // HLS downloads are kept as segments and played as HLS, also while they still download
+        val hlsStore = HlsSegmentStore.open(file);
+        if(hlsStore != null) {
+            _lastVideoMediaSource = HlsMediaSource.Factory(LocalHlsDataSource.Factory(hlsStore))
+                .createMediaSource(MediaItem.fromUri(LocalHlsDataSource.PLAYLIST_URI));
+            return;
+        }
         _lastVideoMediaSource = ProgressiveMediaSource.Factory(DefaultDataSource.Factory(context))
             .createMediaSource(MediaItem.fromUri(Uri.fromFile(file)));
     }
@@ -890,6 +899,12 @@ abstract class FutoVideoPlayerBase : RelativeLayout {
         val file = File(audioSource.filePath);
         if(!file.exists())
             throw IllegalArgumentException("File for this audio does not exist");
+        val hlsStore = HlsSegmentStore.open(file);
+        if(hlsStore != null) {
+            _lastAudioMediaSource = HlsMediaSource.Factory(LocalHlsDataSource.Factory(hlsStore))
+                .createMediaSource(MediaItem.fromUri(LocalHlsDataSource.PLAYLIST_URI));
+            return;
+        }
         _lastAudioMediaSource = ProgressiveMediaSource.Factory(DefaultDataSource.Factory(context))
             .createMediaSource(MediaItem.fromUri(Uri.fromFile(file)));
     }

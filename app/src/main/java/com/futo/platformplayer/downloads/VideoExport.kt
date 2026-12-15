@@ -16,6 +16,7 @@ import com.futo.platformplayer.toHumanBitrate
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -51,6 +52,18 @@ class VideoExport {
         if (a != null) sourceCount++;
         if (s != null) sourceCount++;
 
+        // HLS downloads are stored as segments, the export turns them into an MP4 file first
+        val temporaryFiles = ArrayList<File>();
+        suspend fun exportablePath(path: String): String {
+            val remuxed = remuxHlsStore(context, path, onProgress) ?: return path;
+            temporaryFiles.add(remuxed);
+            return remuxed.absolutePath;
+        }
+
+        try {
+        val videoPath = v?.let { exportablePath(it.filePath) };
+        val audioPath = a?.let { exportablePath(it.filePath) };
+
         val outputFile: DocumentFile?;
         val downloadRoot = documentRoot ?: StateApp.instance.getExternalDownloadDirectory(context) ?: throw Exception("External download directory is not set");
         val safeBaseName = videoLocal.name.sanitizeFileName(true).ifBlank {
@@ -65,7 +78,7 @@ class VideoExport {
             Logger.i(TAG, "Combining video and audio through FFMPEG.");
             val tempFile = File(context.cacheDir, "${UUID.randomUUID()}.mp4");
             try {
-                combine(a?.filePath, v?.filePath, s?.filePath, tempFile.absolutePath, videoLocal.duration.toDouble()) { progress -> onProgress?.invoke(progress) };
+                combine(audioPath, videoPath, s?.filePath, tempFile.absolutePath, videoLocal.duration.toDouble()) { progress -> onProgress?.invoke(progress) };
                 val outputStream = context.contentResolver.openOutputStream(f.uri)
                     ?: throw IOException("Failed to open output stream for ${f.uri}")
                 outputStream.use { outputStream ->
@@ -85,7 +98,7 @@ class VideoExport {
             val outputStream = context.contentResolver.openOutputStream(f.uri)
                 ?: throw IOException("Failed to open output stream for ${f.uri}")
             outputStream.use { outputStream ->
-                copy(v.filePath, outputStream) { progress -> onProgress?.invoke(progress) };
+                copy(videoPath!!, outputStream) { progress -> onProgress?.invoke(progress) };
             }
 
             outputFile = f;
@@ -99,7 +112,7 @@ class VideoExport {
             val outputStream = context.contentResolver.openOutputStream(f.uri)
                 ?: throw IOException("Failed to open output stream for ${f.uri}")
             outputStream.use { outputStream ->
-                copy(a.filePath, outputStream) { progress -> onProgress?.invoke(progress) };
+                copy(audioPath!!, outputStream) { progress -> onProgress?.invoke(progress) };
             }
 
             outputFile = f;
@@ -108,6 +121,42 @@ class VideoExport {
         }
 
         return@coroutineScope outputFile;
+        } finally {
+            temporaryFiles.forEach { it.delete() };
+        }
+    }
+
+    /**
+     * Remuxes the HLS segment store at [path] into a temporary MP4 file. Returns null when [path]
+     * is an ordinary file.
+     */
+    private suspend fun remuxHlsStore(context: Context, path: String, onProgress: ((Double) -> Unit)?): File? = withContext(Dispatchers.IO) {
+        val store = HlsSegmentStore.open(File(path)) ?: return@withContext null;
+        if (!store.isComplete)
+            throw IOException("The download is not complete yet");
+
+        Logger.i(TAG, "Remuxing HLS segments to MP4.");
+        val target = File(context.cacheDir, "${UUID.randomUUID()}.mp4");
+        val remuxer = FFmpegPipeRemuxer(target);
+        try {
+            remuxer.start();
+            store.readMap()?.let { remuxer.write(it) };
+            for (i in 0 until store.segmentCount) {
+                ensureActive();
+                remuxer.write(store.readSegment(i));
+                if (onProgress != null && i % 16 == 0) {
+                    val progress = i / store.segmentCount.toDouble();
+                    withContext(Dispatchers.Main) { onProgress(progress) };
+                }
+            }
+            remuxer.finish();
+            return@withContext target;
+        } catch (ex: Throwable) {
+            target.delete();
+            throw ex;
+        } finally {
+            remuxer.abort();
+        }
     }
 
     private fun ffmpegArg(value: String): String {

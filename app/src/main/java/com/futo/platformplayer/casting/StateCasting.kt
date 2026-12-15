@@ -21,6 +21,7 @@ import com.futo.platformplayer.api.http.server.handlers.HttpContentUriHandler
 import com.futo.platformplayer.api.http.server.handlers.HttpFileHandler
 import com.futo.platformplayer.api.http.server.handlers.HttpFunctionHandler
 import com.futo.platformplayer.api.http.server.handlers.HttpProxyHandler
+import com.futo.platformplayer.downloads.HlsSegmentStore
 import com.futo.platformplayer.api.media.models.modifier.IRequestModifier
 import com.futo.platformplayer.api.media.models.streams.sources.IAudioSource
 import com.futo.platformplayer.api.media.models.streams.sources.IAudioUrlSource
@@ -67,6 +68,7 @@ import com.futo.platformplayer.toUrlAddress
 import com.futo.platformplayer.views.casting.CastView
 import com.futo.platformplayer.views.casting.CastView.Companion
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -819,7 +821,48 @@ class StateCasting {
         return listOf(audioUrl);
     }
 
+    /** Casts a download that is stored as HLS segments: the playlist and each segment come from [store]. */
+    private fun castLocalHls(video: IPlatformVideoDetails, store: HlsSegmentStore, resumePosition: Double, speed: Double?) : List<String> {
+        val ad = activeDevice ?: return listOf();
+
+        val url = getLocalUrl(ad);
+        val id = UUID.randomUUID();
+        val playlistPath = "/hls-${id}"
+        val segmentPath = "/hls-segment-${id}"
+        val playlistUrl = url + playlistPath;
+        val segmentUrl = url + segmentPath;
+        val segmentType = if (store.layout.hasMap) "video/mp4" else "video/mp2t";
+
+        val playlist = store.buildPlaylist("$segmentUrl?i=map") { "$segmentUrl?i=$it" };
+        _castServer.addHandlerWithAllowAllOptions(
+            HttpConstantHandler("GET", playlistPath, playlist, "application/vnd.apple.mpegurl")
+                .withHeader("Access-Control-Allow-Origin", "*"), true
+        ).withTag("cast");
+        _castServer.addHandlerWithAllowAllOptions(
+            HttpFunctionHandler("GET", segmentPath) { context ->
+                val which = context.query["i"];
+                val bytes = try {
+                    if (which == "map") store.read(store.awaitMap())
+                    else which?.toIntOrNull()?.let { store.read(store.awaitSegment(it)) }
+                } catch (ex: IOException) {
+                    Logger.w(TAG, "Failed to serve HLS segment $which: ${ex.message}");
+                    null
+                }
+                if (bytes == null)
+                    context.respondCode(404);
+                else
+                    context.respondBytes(200, HttpHeaders(Pair("Content-Type", segmentType)), bytes);
+            }.withHeader("Access-Control-Allow-Origin", "*")
+        ).withTag("cast");
+
+        Logger.i(TAG, "Casting local HLS (playlistUrl: $playlistUrl).");
+        ad.loadVideo("BUFFERED", "application/vnd.apple.mpegurl", playlistUrl, resumePosition, video.duration.toDouble(), speed, metadataFromVideo(video));
+
+        return listOf(playlistUrl, segmentUrl);
+    }
+
     private fun castLocalVideo(video: IPlatformVideoDetails, videoSource: LocalVideoSource, resumePosition: Double, speed: Double?) : List<String> {
+        HlsSegmentStore.open(File(videoSource.filePath))?.let { return castLocalHls(video, it, resumePosition, speed) };
         val ad = activeDevice ?: return listOf();
 
         val url = getLocalUrl(ad);
@@ -858,6 +901,8 @@ class StateCasting {
     }
 
     private fun castLocalDash(video: IPlatformVideoDetails, videoSource: LocalVideoSource?, audioSource: LocalAudioSource?, subtitleSource: LocalSubtitleSource?, resumePosition: Double, speed: Double?) : List<String> {
+        if (videoSource != null && audioSource == null)
+            HlsSegmentStore.open(File(videoSource.filePath))?.let { return castLocalHls(video, it, resumePosition, speed) };
         val ad = activeDevice ?: return listOf();
 
         val url = getLocalUrl(ad);

@@ -90,6 +90,22 @@ class StateDownloads {
     fun getCachedVideo(id: PlatformID): VideoLocal? {
         return _downloaded.findItem  { it.id.equals(id) };
     }
+    /**
+     * The unfinished download of [video] as a downloaded video holding what is stored so far, if
+     * it is stored in a way that plays before the download is complete.
+     */
+    fun getPartialVideo(video: IPlatformVideoDetails): VideoLocal? {
+        val download = getDownloading().find {
+            try { it.id.equals(video.id) } catch(_: Throwable) { false }
+        } ?: return null;
+        return try {
+            download.toPartialLocal(video);
+        }
+        catch(ex: Throwable) {
+            Logger.e(TAG, "Failed to open the partial download of ${video.name}", ex);
+            null;
+        }
+    }
     fun updateCachedVideo(vid: VideoLocal) {
         Logger.i("StateDownloads", "Updating local video ${vid.name}");
         _downloaded.save(vid);
@@ -181,6 +197,16 @@ class StateDownloads {
     fun removeDownload(download: VideoDownload) {
         download.isCancelled = true;
         download.cleanup();
+        // A finished download hands its files to the downloaded video, anything else leaves
+        // partial files that nothing would continue from
+        if(download.state != VideoDownload.State.COMPLETED) {
+            try {
+                download.deleteFiles();
+            }
+            catch(ex: Throwable) {
+                Logger.e(TAG, "Failed to delete files of removed download", ex);
+            }
+        }
         _downloading.delete(download);
         onDownloadsChanged.emit();
     }
@@ -454,15 +480,18 @@ class StateDownloads {
         // service is still writing. Deleting a file that is being written leaves the writer going
         // into an unlinked file, and the download then fails with "Video file missing after download".
         val downloadingFiles = getDownloading().flatMap { listOfNotNull(it.videoFilePath, it.audioFilePath, it.subtitleFilePath) };
+        // Files that belong to another file: a download's temporary files (.umpparts) and the
+        // index of an HLS segment store
+        val companionOwners = downloadingFiles + validFiles;
 
         var totalDeleted: Long = 0;
         var totalDeletedCount = 0;
         _downloadsDirectory.listFiles()?.let {
             for(file in it) {
                 val absUrl = file.absolutePath;
-                // "$path." also covers a download's temporary files (.pipe, .umpparts)
-                val isDownloading = downloadingFiles.any { absUrl == it || absUrl.startsWith("$it.") };
-                if(!validFiles.contains(absUrl) && !isDownloading) {
+                val isInUse = validFiles.contains(absUrl) || downloadingFiles.contains(absUrl)
+                    || companionOwners.any { absUrl.startsWith("$it.") };
+                if(!isInUse) {
                     Logger.i("StateDownloads", "Deleting unresolved ${file.name}");
                     totalDeletedCount++;
                     totalDeleted += file.length();

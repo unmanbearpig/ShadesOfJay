@@ -1494,7 +1494,9 @@ class VideoDetailView : ConstraintLayout {
                 }
             };
         } else { //TODO: Update cached video if it exists with video
-            videoLocal = StateDownloads.instance.getCachedVideo(videoDetail.id);
+            // A download that is still running plays from what it has stored so far
+            videoLocal = StateDownloads.instance.getCachedVideo(videoDetail.id)
+                ?: StateDownloads.instance.getPartialVideo(videoDetail);
             video = videoDetail;
         }
         this.videoLocal = videoLocal;

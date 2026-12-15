@@ -5,9 +5,6 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaMuxer
 import android.util.Log
-import com.arthenica.ffmpegkit.FFmpegKit
-import com.arthenica.ffmpegkit.ReturnCode
-import com.arthenica.ffmpegkit.StatisticsCallback
 import com.futo.platformplayer.Settings
 import com.futo.platformplayer.UIDialogs
 import com.futo.platformplayer.api.http.ManagedHttpClient
@@ -72,8 +69,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Contextual
 import kotlinx.serialization.Transient
 import java.io.ByteArrayOutputStream
@@ -96,7 +94,6 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
-import kotlin.coroutines.resumeWithException
 import kotlin.time.times
 
 @kotlinx.serialization.Serializable
@@ -502,7 +499,7 @@ class VideoDownload {
 
         if(actualVideoSource != null) {
             videoFileNameBase = "${videoDetails!!.id.value!!} [${actualVideoSource!!.width}x${actualVideoSource!!.height}]".sanitizeFileName();
-            videoFileNameExt = videoContainerToExtension(actualVideoSource!!.container);
+            videoFileNameExt = if(actualVideoSource.container == HLS_CONTAINER) HLS_STORE_EXTENSION else videoContainerToExtension(actualVideoSource!!.container);
             videoFilePath = File(downloadDir, videoFileName!!).absolutePath;
             if(actualVideoSource is JSDashManifestRawSource && actualAudioSource == null) {
                 audioFileNameBase = "${videoDetails!!.id.value!!}-[unknown]".sanitizeFileName();
@@ -523,7 +520,7 @@ class VideoDownload {
         }
         if(actualAudioSource != null) {
             audioFileNameBase = "${videoDetails!!.id.value!!} [${actualAudioSource!!.language}-${actualAudioSource!!.bitrate}]".sanitizeFileName();
-            audioFileNameExt = audioContainerToExtension(actualAudioSource!!.container);
+            audioFileNameExt = if(actualAudioSource.container == HLS_CONTAINER) HLS_STORE_EXTENSION else audioContainerToExtension(actualAudioSource!!.container);
             audioFilePath = File(downloadDir, audioFileName!!).absolutePath;
         }
         if(subtitleSource != null) {
@@ -573,9 +570,8 @@ class VideoDownload {
                 if(actualVideoSource is IVideoUrlSource)
                     videoFileSize = when (videoSource!!.container) {
                         "application/vnd.apple.mpegurl" -> {
-                            // HLS segments are concatenated into an MP4 file during download,
-                            // so override the container for local playback/casting
-                            videoOverrideContainer = "video/mp4";
+                            // Stored as an HlsSegmentStore, which keeps the HLS container
+                            videoOverrideContainer = null;
                             downloadHlsSource("Video", client, videoModifier, videoSource!!.getVideoUrl(), File(downloadDir, videoFileName!!), estimateHlsSize(videoSource!!.bitrate), progressCallback)
                         }
                         else -> downloadFileSource("Video", client, videoModifier, videoSource!!.getVideoUrl(), File(downloadDir, videoFileName!!), progressCallback)
@@ -630,9 +626,7 @@ class VideoDownload {
                 if(actualAudioSource is IAudioUrlSource)
                     audioFileSize = when (audioSource!!.container) {
                         "application/vnd.apple.mpegurl" -> {
-                            // HLS segments are concatenated into an MP4 file during download,
-                            // so override the container for local playback/casting
-                            audioOverrideContainer = "audio/mp4";
+                            audioOverrideContainer = null;
                             downloadHlsSource("Audio", client, audioModifier, audioSource!!.getAudioUrl(), File(downloadDir, audioFileName!!), estimateHlsSize(audioSource!!.bitrate), progressCallback)
                         }
                         else -> downloadFileSource("Audio", client, audioModifier, audioSource!!.getAudioUrl(), File(downloadDir, audioFileName!!), progressCallback)
@@ -669,24 +663,66 @@ class VideoDownload {
         finally {
             if(!wasSuccesful) {
                 try {
-                    if(videoFilePath != null) {
-                        val remainingVideo = File(videoFilePath!!);
-                        if (remainingVideo.exists()) {
-                            Logger.i(TAG, "Deleting remaining video file");
-                            remainingVideo.delete();
-                        }
-                    }
-                    if(audioFilePath != null) {
-                        val remainingAudio = File(audioFilePath!!);
-                        if (remainingAudio.exists()) {
-                            Logger.i(TAG, "Deleting remaining audio file");
-                            remainingAudio.delete();
-                        }
-                    }
+                    // What can be continued stays for the next attempt, unless the download was removed
+                    deleteFiles(keepResumable = !isCancelled);
                 }
                 catch(iex: Throwable) {
                     Logger.e(TAG, "Failed to delete files after failure:\n${iex.message}", iex);
                 }
+            }
+        }
+    }
+
+    /**
+     * This download as a downloaded video that plays what is stored so far, or null while it has
+     * nothing that plays before the download is complete (only HLS segment stores do). [details]
+     * stands in for the video's details while the download has none.
+     */
+    fun toPartialLocal(details: IPlatformVideoDetails): VideoLocal? {
+        val videoFile = videoFilePath?.let { File(it) };
+        val audioFile = audioFilePath?.let { File(it) };
+        if(videoFile == null && audioFile == null)
+            return null;
+        // Every track has to be playable, a video without its audio is of no use
+        if(listOfNotNull(videoFile, audioFile).any { !HlsSegmentStore.isStore(it) })
+            return null;
+
+        val local = VideoLocal(videoDetails ?: SerializedPlatformVideoDetails.fromVideo(details, listOf()), null);
+        if(videoFile != null) {
+            val source = videoSource;
+            local.videoSource.add(if(source != null)
+                LocalVideoSource.fromSource(source, videoFile.absolutePath, videoFile.length())
+            else
+                LocalVideoSource(targetVideoName ?: "Download", videoFile.absolutePath, videoFile.length(), 0, 0, details.duration, HLS_CONTAINER));
+        }
+        if(audioFile != null) {
+            val source = audioSource;
+            local.audioSource.add(if(source != null)
+                LocalAudioSource.fromSource(source, audioFile.absolutePath, audioFile.length())
+            else
+                LocalAudioSource(targetAudioName ?: "Download", audioFile.absolutePath, audioFile.length(), targetBitrate?.toInt() ?: 0, HLS_CONTAINER));
+        }
+        local.groupID = groupID;
+        local.groupType = groupType;
+        return local;
+    }
+
+    /**
+     * Deletes the video and audio files this download has written so far. With [keepResumable],
+     * files that a later attempt can continue from (HLS segment stores) are left in place.
+     */
+    fun deleteFiles(keepResumable: Boolean = false) {
+        for(path in listOfNotNull(videoFilePath, audioFilePath)) {
+            val file = File(path);
+            if(HlsSegmentStore.isStore(file)) {
+                if(!keepResumable) {
+                    Logger.i(TAG, "Deleting partial download ${file.name}");
+                    HlsSegmentStore.delete(file);
+                }
+            }
+            else if(file.exists()) {
+                Logger.i(TAG, "Deleting remaining file ${file.name}");
+                file.delete();
             }
         }
     }
@@ -705,15 +741,14 @@ class VideoDownload {
     }
 
     /**
-     * Downloads an HLS variant playlist and remuxes it into [targetFile]. [estimatedSize] (from the
-     * advertised bitrate, 0 if unknown) is reported as the length until enough of the stream is
-     * downloaded to extrapolate from. Returns the size of [targetFile].
+     * Downloads an HLS variant playlist into an [HlsSegmentStore] at [targetFile]: the segments as
+     * the server delivers them (decrypted), nothing remuxed. A store that already holds part of the
+     * same stream is continued. [estimatedSize] (from the advertised bitrate, 0 if unknown) is
+     * reported as the length until enough of the stream is downloaded to extrapolate from. Returns
+     * the size of [targetFile].
      */
     private suspend fun downloadHlsSource(name: String, client: ManagedHttpClient, modifier: IRequestModifier?, hlsUrl: String, targetFile: File, estimatedSize: Long, onProgress: (Long, Long, Long) -> Unit): Long {
-        if (targetFile.exists())
-            targetFile.delete()
-
-        var downloadedTotalLength = 0L
+        class Resource(val url: String, val rangeStart: Long?, val rangeLength: Long?, val iv: ByteArray?)
 
         fun downloadBytes(url: String, rangeStart: Long? = null, rangeLength: Long? = null): ByteArray {
             val headers = mutableMapOf<String, String>()
@@ -746,182 +781,185 @@ class VideoDownload {
                 .array()
         }
 
-        // Segments are streamed into FFmpeg as they download, so only the remuxed file takes disk
-        // space. Storing them first needed room for two copies, which long streams often don't have.
-        val remuxer = FFmpegPipeRemuxer(targetFile)
-        try {
-            val playlistResp = client.get(hlsUrl, mutableMapOf(), modifier)
+        val playlistResp = client.get(hlsUrl, mutableMapOf(), modifier)
 
-            if (!playlistResp.isOk) {
-                playlistResp.close();
-                throw IllegalStateException("Failed to get variant playlist: ${playlistResp.code}");
+        if (!playlistResp.isOk) {
+            playlistResp.close();
+            throw IllegalStateException("Failed to get variant playlist: ${playlistResp.code}");
+        }
+
+        val vpContent = playlistResp.body?.string()
+            ?: throw IllegalStateException("Variant playlist content is empty")
+
+        val variantPlaylist = HLS.parseVariantPlaylist(vpContent, hlsUrl)
+        val hlsDec = variantPlaylist.decryptionInfo
+        val useDecryption = hlsDec != null && !hlsDec.method.equals("NONE", ignoreCase = true)
+        var keyBytes: ByteArray? = null
+        var staticIvBytes: ByteArray? = null
+
+        if (useDecryption) {
+            if (!hlsDec.method.equals("AES-128", ignoreCase = true)) {
+                throw UnsupportedOperationException("HLS decryption method '${hlsDec.method}' is not supported.")
             }
 
-            val vpContent = playlistResp.body?.string()
-                ?: throw IllegalStateException("Variant playlist content is empty")
+            val keyUrl = hlsDec.keyUrl ?: throw IllegalStateException("Encrypted HLS playlist without key URI is not supported.")
 
-            val variantPlaylist = HLS.parseVariantPlaylist(vpContent, hlsUrl)
-            val hlsDec = variantPlaylist.decryptionInfo
-            val useDecryption = hlsDec != null && !hlsDec.method.equals("NONE", ignoreCase = true)
-            var keyBytes: ByteArray? = null
-            var staticIvBytes: ByteArray? = null
-
-            if (useDecryption) {
-                if (!hlsDec.method.equals("AES-128", ignoreCase = true)) {
-                    throw UnsupportedOperationException("HLS decryption method '${hlsDec.method}' is not supported.")
-                }
-
-                val keyUrl = hlsDec.keyUrl ?: throw IllegalStateException("Encrypted HLS playlist without key URI is not supported.")
-
-                keyBytes = downloadBytes(keyUrl)
-                if (!hlsDec.iv.isNullOrEmpty()) {
-                    staticIvBytes = hlsDec.iv.hexStringToByteArray()
-                }
+            keyBytes = downloadBytes(keyUrl)
+            if (!hlsDec.iv.isNullOrEmpty()) {
+                staticIvBytes = hlsDec.iv.hexStringToByteArray()
             }
+        }
 
-            remuxer.start()
+        // Work out every resource up front. A byte range without a start continues where the
+        // previous range of the same URL ended, so the ranges depend on playlist order.
+        val mediaSequence = variantPlaylist.mediaSequence ?: 0L
+        val rangeOffsets = mutableMapOf<String, Long>()
+        fun nextRange(url: String, start: Long, length: Long): Pair<Long?, Long?> {
+            if (length <= 0) return Pair(null, null)
+            val rangeStart = if (start >= 0) start else rangeOffsets[url] ?: 0L
+            rangeOffsets[url] = rangeStart + length
+            return Pair(rangeStart, length)
+        }
 
-            val mediaSequence = variantPlaylist.mediaSequence ?: 0L
-            val rangeOffsets = mutableMapOf<String, Long>()
+        val mapUrl = variantPlaylist.mapUrl?.ifEmpty { null }
+        val map = mapUrl?.let {
+            val (start, length) = nextRange(it, variantPlaylist.mapBytesStart, variantPlaylist.mapBytesLength)
+            if (useDecryption && staticIvBytes == null)
+                throw UnsupportedOperationException("Encrypted EXT-X-MAP without explicit IV is not supported.")
+            Resource(it, start, length, staticIvBytes)
+        }
 
-            if (!variantPlaylist.mapUrl.isNullOrEmpty()) {
+        val segments = mutableListOf<Resource>()
+        val durations = mutableListOf<Double>()
+        val discontinuities = mutableListOf<Boolean>()
+        var discontinuityPending = false
+        for (segment in variantPlaylist.segments) {
+            if (segment is HLS.DiscontinuitySegment) {
+                discontinuityPending = true
+                continue
+            }
+            if (segment !is HLS.MediaSegment) continue
+            val (start, length) = nextRange(segment.uri, segment.bytesStart, segment.bytesLength)
+            val iv = if (!useDecryption) null else staticIvBytes ?: buildSequenceIv(mediaSequence + segments.size)
+            segments.add(Resource(segment.uri, start, length, iv))
+            durations.add(segment.duration)
+            // A discontinuity before the first segment says nothing a player needs
+            discontinuities.add(discontinuityPending && segments.size > 1)
+            discontinuityPending = false
+        }
+        if (segments.isEmpty())
+            throw IllegalStateException("HLS playlist has no segments")
+
+        val uriExtension = try {
+            java.net.URI(segments[0].url).path.substringAfterLast('/').substringAfterLast('.', "").lowercase()
+        } catch (_: Throwable) { "" }
+        val extension = if (Regex("[a-z0-9]{1,5}").matches(uriExtension)) uriExtension else if (map != null) "m4s" else "ts"
+        val layout = HlsSegmentStore.Layout(durations.toDoubleArray(), discontinuities.toBooleanArray(), map != null, extension)
+
+        suspend fun fetch(resource: Resource): ByteArray {
+            var attempt = 0
+            while (true) {
                 if (isCancelled) throw CancellationException("Cancelled")
+                try {
+                    val bytes = downloadBytes(resource.url, resource.rangeStart, resource.rangeLength)
+                    return if (resource.iv != null) decryptSegment(bytes, keyBytes ?: throw IllegalStateException("Decryption key bytes are missing."), resource.iv) else bytes
+                } catch (ex: CancellationException) {
+                    throw ex
+                } catch (ex: Throwable) {
+                    // The rest of the download is kept either way, a few quick tries here just save
+                    // a trip through the service's retry on a dropped connection
+                    if (++attempt > HLS_SEGMENT_RETRIES) throw ex
+                    Logger.w(TAG, "Download '$name' retrying ${resource.url} (attempt $attempt): ${ex.message}")
+                    delay(1000L shl (attempt - 1))
+                }
+            }
+        }
 
+        val store = try {
+            HlsSegmentStore.openOrCreate(targetFile, layout)
+        } catch (ioex: IOException) {
+            throw if (ioex.message?.contains("ENOSPC") == true) Exception("Not enough space on device", ioex) else ioex
+        }
+        store.beginWriting()
+        try {
+            if (store.storedBytes > 0)
+                Logger.i(TAG, "Download '$name' continues with ${(store.presentDuration / store.totalDuration * 100).toInt()}% already stored")
+
+            if (map != null && !store.hasMapData) {
                 Logger.i(TAG, "Downloading HLS initialization map")
-
-                var mapRangeStart: Long? = null
-                var mapRangeLength: Long? = null
-
-                if (variantPlaylist.mapBytesLength > 0) {
-                    mapRangeLength = variantPlaylist.mapBytesLength
-
-                    val mapUrl = variantPlaylist.mapUrl
-                    if (variantPlaylist.mapBytesStart >= 0) {
-                        mapRangeStart = variantPlaylist.mapBytesStart
-                        rangeOffsets[mapUrl] =
-                            variantPlaylist.mapBytesStart + variantPlaylist.mapBytesLength
-                    } else {
-                        val offset = rangeOffsets[mapUrl] ?: 0L
-                        mapRangeStart = offset
-                        rangeOffsets[mapUrl] = offset + variantPlaylist.mapBytesLength
-                    }
-                }
-
-                var mapBytes = downloadBytes(variantPlaylist.mapUrl!!, mapRangeStart, mapRangeLength)
-
-                if (useDecryption) {
-                    val kb = keyBytes ?: throw IllegalStateException("Decryption key bytes are missing.")
-                    val iv = staticIvBytes
-                        ?: throw UnsupportedOperationException("Encrypted EXT-X-MAP without explicit IV is not supported.")
-                    mapBytes = decryptSegment(mapBytes, kb, iv)
-                }
-
-                if (mapBytes.size.toLong() > Int.MAX_VALUE) {
-                    throw IllegalStateException("HLS MAP segment too large to handle.")
-                }
-
-                remuxer.write(mapBytes)
-                downloadedTotalLength += mapBytes.size
+                store.writeMap(fetch(map))
             }
 
-            val totalSegments = variantPlaylist.segments.size
-            val totalDuration = variantPlaylist.segments.sumOf { (it as? HLS.MediaSegment)?.duration ?: 0.0 }
-            var downloadedDuration = 0.0
-            var mediaSegmentIndex = 0
+            val relatedPlugin = (video?.url ?: videoDetails?.url)?.let { StatePlatform.instance.getContentClient(it) }?.let { if(it is JSClient) it else null };
+            val maxParallel = if(relatedPlugin != null && relatedPlugin.config.maxDownloadParallelism > 0)
+                relatedPlugin.config.maxDownloadParallelism else 99;
+            val concurrency = Math.min(maxParallel, Settings.instance.downloads.getByteRangeThreadCount()).coerceIn(1, HLS_MAX_PARALLEL);
+            Logger.i(TAG, "Download '$name' HLS, ${segments.size} segments, $concurrency at a time")
 
+            val speedLock = Object()
             var bytesSinceLastSpeedUpdate = 0L
             var lastSpeedUpdateTime = System.currentTimeMillis()
             var lastSpeed = 0L
 
-            variantPlaylist.segments.forEachIndexed { index, segment ->
-                if (segment !is HLS.MediaSegment) return@forEachIndexed
-                if (isCancelled) throw CancellationException("Cancelled")
-
-                Logger.i(TAG, "Download '$name' segment $index sequential")
-
-                var rangeStart: Long? = null
-                var rangeLength: Long? = null
-
-                if (segment.bytesLength > 0) {
-                    rangeLength = segment.bytesLength
-
-                    val urlKey = segment.uri
-                    if (segment.bytesStart >= 0) {
-                        rangeStart = segment.bytesStart
-                        rangeOffsets[urlKey] = segment.bytesStart + segment.bytesLength
-                    } else {
-                        val offset = rangeOffsets[urlKey] ?: 0L
-                        rangeStart = offset
-                        rangeOffsets[urlKey] = offset + segment.bytesLength
-                    }
-                }
-
-                var segmentBytes = downloadBytes(segment.uri, rangeStart, rangeLength)
-
-                if (useDecryption) {
-                    val kb = keyBytes ?: throw IllegalStateException("Decryption key bytes are missing.")
-                    val ivBytes = if (staticIvBytes != null) {
-                        staticIvBytes
-                    } else {
-                        val sequenceNumber = mediaSequence + mediaSegmentIndex
-                        buildSequenceIv(sequenceNumber)
-                    }
-
-                    segmentBytes = decryptSegment(segmentBytes, kb, ivBytes)
-                }
-
-                val segmentLength = segmentBytes.size.toLong()
-                if (segmentLength > Int.MAX_VALUE) {
-                    throw IllegalStateException("HLS media segment too large to handle.")
-                }
-
-                remuxer.write(segmentBytes)
-                downloadedTotalLength += segmentLength
-                downloadedDuration += segment.duration
-
+            fun reportProgress(newBytes: Long) {
+                val stored = store.storedBytes
                 // Extrapolate by playback time, since segment sizes vary a lot (e.g. a static
                 // "starting soon" screen at the start of a stream). Early on, prefer the bitrate estimate.
-                val timeFraction = if (totalDuration > 0) downloadedDuration / totalDuration else 0.0
+                val timeFraction = if (store.totalDuration > 0) store.presentDuration / store.totalDuration else 0.0
                 val expectedTotal = when {
-                    estimatedSize > 0 && timeFraction < 0.05 -> maxOf(estimatedSize, downloadedTotalLength)
-                    timeFraction > 0 -> (downloadedTotalLength / timeFraction).toLong()
-                    else -> downloadedTotalLength * totalSegments / (index + 1)
+                    store.isComplete -> stored
+                    estimatedSize > 0 && timeFraction < 0.05 -> maxOf(estimatedSize, stored)
+                    timeFraction > 0 -> (stored / timeFraction).toLong()
+                    else -> stored
                 }
-
-                bytesSinceLastSpeedUpdate += segmentLength
-                val now = System.currentTimeMillis()
-                val elapsed = now - lastSpeedUpdateTime
-                if (elapsed >= 500 && bytesSinceLastSpeedUpdate > 0) {
-                    lastSpeed = (bytesSinceLastSpeedUpdate * 1000L / elapsed)
-                    bytesSinceLastSpeedUpdate = 0
-                    lastSpeedUpdateTime = now
+                val speed = synchronized(speedLock) {
+                    bytesSinceLastSpeedUpdate += newBytes
+                    val now = System.currentTimeMillis()
+                    val elapsed = now - lastSpeedUpdateTime
+                    if (elapsed >= 500 && bytesSinceLastSpeedUpdate > 0) {
+                        lastSpeed = (bytesSinceLastSpeedUpdate * 1000L / elapsed)
+                        bytesSinceLastSpeedUpdate = 0
+                        lastSpeedUpdateTime = now
+                    }
+                    lastSpeed
                 }
+                onProgress(expectedTotal, stored, speed)
+            }
+            reportProgress(0)
 
-                onProgress(expectedTotal, downloadedTotalLength, lastSpeed)
-                mediaSegmentIndex++
+            coroutineScope {
+                repeat(concurrency) {
+                    launch(Dispatchers.IO) {
+                        while (true) {
+                            if (isCancelled) throw CancellationException("Cancelled")
+                            ensureActive()
+                            // The store picks what a player is waiting for first
+                            val index = store.claimNext() ?: break
+                            val bytes = try {
+                                fetch(segments[index])
+                            } catch (ex: Throwable) {
+                                store.release(index)
+                                throw ex
+                            }
+                            store.writeSegment(index, bytes)
+                            reportProgress(bytes.size.toLong())
+                        }
+                    }
+                }
             }
 
-            if (downloadedTotalLength == 0L)
-                throw IllegalStateException("HLS playlist has no segments")
-            remuxer.finish()
+            if (!store.isComplete)
+                throw IllegalStateException("HLS download ended with segments missing")
             Logger.i(TAG, "Finished HLS Source for $name")
             return targetFile.length()
         } catch (ioex: IOException) {
-            remuxer.abort()
-            if (targetFile.exists())
-                targetFile.delete()
+            // The store stays on disk, the next attempt continues from it
             if (ioex.message?.contains("ENOSPC") == true)
                 throw Exception("Not enough space on device", ioex)
             else
                 throw ioex
-        } catch (ex: Throwable) {
-            remuxer.abort()
-            if (targetFile.exists())
-                targetFile.delete()
-            throw ex
-        }
-        finally {
-            remuxer.abort()
+        } finally {
+            store.endWriting()
         }
     }
 
@@ -1817,6 +1855,8 @@ class VideoDownload {
             val expectedFile = File(videoFilePath!!);
             if(!expectedFile.exists())
                 throw IllegalStateException("Video file missing after download");
+            if(HlsSegmentStore.isStore(expectedFile) && HlsSegmentStore.open(expectedFile)?.isComplete != true)
+                throw IllegalStateException("Video download is incomplete");
             if (videoSource?.container != "application/vnd.apple.mpegurl") {
                 if (expectedFile.length() != videoFileSize)
                     throw IllegalStateException("Expected size [${videoFileSize}], but found ${expectedFile.length()}");
@@ -1828,6 +1868,8 @@ class VideoDownload {
             val expectedFile = File(audioFilePath!!);
             if(!expectedFile.exists())
                 throw IllegalStateException("Audio file missing after download");
+            if(HlsSegmentStore.isStore(expectedFile) && HlsSegmentStore.open(expectedFile)?.isComplete != true)
+                throw IllegalStateException("Audio download is incomplete");
             if (audioSource?.container != "application/vnd.apple.mpegurl") {
                 if (expectedFile.length() != audioFileSize)
                     throw IllegalStateException("Expected size [${audioFileSize}], but found ${expectedFile.length()}");
@@ -1934,6 +1976,11 @@ class VideoDownload {
         const val TAG = "VideoDownload";
         const val GROUP_PLAYLIST = "Playlist";
         const val GROUP_WATCHLATER= "WatchLater";
+
+        const val HLS_CONTAINER = "application/vnd.apple.mpegurl";
+        private const val HLS_STORE_EXTENSION = "hls";
+        private const val HLS_SEGMENT_RETRIES = 3;
+        private const val HLS_MAX_PARALLEL = 6;
 
         private const val UMP_PARALLEL_MIN_SLICE_SEC = 20L;
         private const val UMP_DOWNLOAD_POLL_MS = 15_000L;

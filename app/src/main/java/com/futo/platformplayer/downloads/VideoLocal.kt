@@ -120,12 +120,16 @@ class VideoLocal: IPlatformVideoDetails, IStoreItem {
     override fun onDelete() {
         for(srcFile in videoSource) {
             val file = File(srcFile.filePath);
-            if (file.exists())
+            if (HlsSegmentStore.isStore(file))
+                HlsSegmentStore.delete(file);
+            else if (file.exists())
                 file.delete();
         }
         for(srcFile in audioSource) {
             val file = File(srcFile.filePath);
-            if (file.exists())
+            if (HlsSegmentStore.isStore(file))
+                HlsSegmentStore.delete(file);
+            else if (file.exists())
                 file.delete();
         }
         for(srcFile in subtitlesSources) {
