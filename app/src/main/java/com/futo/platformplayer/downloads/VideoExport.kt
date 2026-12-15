@@ -1,11 +1,13 @@
 package com.futo.platformplayer.downloads
 
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.documentfile.provider.DocumentFile
 import com.arthenica.ffmpegkit.FFmpegKit
 import com.arthenica.ffmpegkit.LogCallback
 import com.arthenica.ffmpegkit.ReturnCode
 import com.arthenica.ffmpegkit.StatisticsCallback
+import com.bumptech.glide.Glide
 import com.futo.platformplayer.api.media.models.streams.sources.LocalAudioSource
 import com.futo.platformplayer.api.media.models.streams.sources.LocalSubtitleSource
 import com.futo.platformplayer.api.media.models.streams.sources.LocalVideoSource
@@ -13,19 +15,22 @@ import com.futo.platformplayer.helpers.FileHelper.Companion.sanitizeFileName
 import com.futo.platformplayer.logging.Logger
 import com.futo.platformplayer.states.StateApp
 import com.futo.platformplayer.toHumanBitrate
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
 import java.io.OutputStream
-import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
 
 @kotlinx.serialization.Serializable
@@ -35,6 +40,8 @@ class VideoExport {
     var audioSource: LocalAudioSource?;
     var subtitleSource: LocalSubtitleSource?;
 
+    var audioOnly: Boolean = false
+
     constructor(videoLocal: VideoLocal, videoSource: LocalVideoSource?, audioSource: LocalAudioSource?, subtitleSource: LocalSubtitleSource?) {
         this.videoLocal = videoLocal;
         this.videoSource = videoSource;
@@ -42,87 +49,79 @@ class VideoExport {
         this.subtitleSource = subtitleSource;
     }
 
-    suspend fun export(context: Context, onProgress: ((Double) -> Unit)? = null, documentRoot: DocumentFile? = null): DocumentFile = coroutineScope {
-        val v = videoSource;
-        val a = audioSource;
-        val s = subtitleSource;
+    fun getFileName(baseName: String = videoLocal.name): String {
+        val safeName = baseName.sanitizeFileName(true).ifBlank { "video" }
+        val extension = when {
+            audioOnly -> "m4a"
+            listOfNotNull(videoSource, audioSource, subtitleSource).size > 1 -> "mp4"
+            videoSource != null -> VideoDownload.videoContainerToExtension(videoSource!!.container)
+            audioSource != null -> VideoDownload.audioContainerToExtension(audioSource!!.container)
+            else -> throw IllegalStateException("No audio or video source to export")
+        }
+        return "$safeName.$extension"
+    }
 
-        var sourceCount = 0;
-        if (v != null) sourceCount++;
-        if (a != null) sourceCount++;
-        if (s != null) sourceCount++;
-
+    suspend fun export(
+        context: Context,
+        onProgress: ((Double) -> Unit)? = null,
+        documentRoot: DocumentFile? = null,
+        baseName: String = videoLocal.name
+    ): DocumentFile = coroutineScope {
+        val v = videoSource
+        val a = audioSource
+        val s = subtitleSource
+        val root = documentRoot ?: StateApp.instance.getExternalDownloadDirectory(context)
+            ?: throw IOException("External download directory is not set")
+        var temporaryFile: File? = null
+        var outputFile: DocumentFile? = null
         // HLS downloads are stored as segments, the export turns them into an MP4 file first
-        val temporaryFiles = ArrayList<File>();
+        val remuxedFiles = ArrayList<File>()
         suspend fun exportablePath(path: String): String {
-            val remuxed = remuxHlsStore(context, path, onProgress) ?: return path;
-            temporaryFiles.add(remuxed);
-            return remuxed.absolutePath;
+            val remuxed = remuxHlsStore(context, path, onProgress) ?: return path
+            remuxedFiles.add(remuxed)
+            return remuxed.absolutePath
         }
-
         try {
-        val videoPath = v?.let { exportablePath(it.filePath) };
-        val audioPath = a?.let { exportablePath(it.filePath) };
-
-        val outputFile: DocumentFile?;
-        val downloadRoot = documentRoot ?: StateApp.instance.getExternalDownloadDirectory(context) ?: throw Exception("External download directory is not set");
-        val safeBaseName = videoLocal.name.sanitizeFileName(true).ifBlank {
-            "video_${UUID.randomUUID()}"
-        }
-
-        if (sourceCount > 1) {
-            val outputFileName = "$safeBaseName.mp4"
-            val f = downloadRoot.createFile("video/mp4", outputFileName)
-                ?: throw Exception("Failed to create file in external directory.");
-
-            Logger.i(TAG, "Combining video and audio through FFMPEG.");
-            val tempFile = File(context.cacheDir, "${UUID.randomUUID()}.mp4");
-            try {
-                combine(audioPath, videoPath, s?.filePath, tempFile.absolutePath, videoLocal.duration.toDouble()) { progress -> onProgress?.invoke(progress) };
-                val outputStream = context.contentResolver.openOutputStream(f.uri)
-                    ?: throw IOException("Failed to open output stream for ${f.uri}")
-                outputStream.use { outputStream ->
-                    copy(tempFile.absolutePath, outputStream) { progress -> onProgress?.invoke(progress) };
-                }
-            } finally {
-                tempFile.delete();
+            val sourcePath: String
+            val mimeType: String
+            if (audioOnly) {
+                val input = (a?.filePath ?: v?.filePath)?.let { exportablePath(it) }
+                    ?: throw IOException("No audio or video source to export")
+                val temp = createAudioTemporaryFile(context)
+                temporaryFile = temp
+                exportAudio(context, input, temp, onProgress)
+                sourcePath = temp.absolutePath
+                mimeType = "audio/mp4"
+            } else if (listOfNotNull(v, a, s).size > 1) {
+                val temp = File.createTempFile("video-export-", ".mp4", context.cacheDir)
+                temporaryFile = temp
+                combine(a?.filePath?.let { exportablePath(it) }, v?.filePath?.let { exportablePath(it) }, s?.filePath, temp.absolutePath,
+                    videoLocal.duration.toDouble(), onProgress)
+                sourcePath = temp.absolutePath
+                mimeType = "video/mp4"
+            } else if (v != null) {
+                sourcePath = exportablePath(v.filePath)
+                mimeType = if (v.container == "application/vnd.apple.mpegurl") "video/mp4" else v.container
+            } else if (a != null) {
+                sourcePath = exportablePath(a.filePath)
+                mimeType = if (a.container == "application/vnd.apple.mpegurl") "audio/mp4" else a.container
+            } else {
+                throw IOException("No audio or video source to export")
             }
-            outputFile = f;
-        } else if (v != null) {
-            val outputFileName = "$safeBaseName.${VideoDownload.videoContainerToExtension(v.container)}"
-            val f = downloadRoot.createFile(if (v.container == "application/vnd.apple.mpegurl") "video/mp4" else v.container, outputFileName)
-                ?: throw Exception("Failed to create file in external directory.");
-
-            Logger.i(TAG, "Copying video.");
-
-            val outputStream = context.contentResolver.openOutputStream(f.uri)
-                ?: throw IOException("Failed to open output stream for ${f.uri}")
-            outputStream.use { outputStream ->
-                copy(videoPath!!, outputStream) { progress -> onProgress?.invoke(progress) };
-            }
-
-            outputFile = f;
-        } else if (a != null) {
-            val outputFileName = "$safeBaseName.${VideoDownload.audioContainerToExtension(a.container)}"
-            val f = downloadRoot.createFile(if (a.container == "application/vnd.apple.mpegurl") "video/mp4" else a.container, outputFileName)
-                    ?: throw Exception("Failed to create file in external directory.");
-
-            Logger.i(TAG, "Copying audio.");
-
-            val outputStream = context.contentResolver.openOutputStream(f.uri)
-                ?: throw IOException("Failed to open output stream for ${f.uri}")
-            outputStream.use { outputStream ->
-                copy(audioPath!!, outputStream) { progress -> onProgress?.invoke(progress) };
-            }
-
-            outputFile = f;
-        } else {
-            throw Exception("Cannot export when no audio or video source is set.");
-        }
-
-        return@coroutineScope outputFile;
+            currentCoroutineContext().ensureActive()
+            val file = root.createFile(mimeType, getFileName(baseName))
+                ?: throw IOException("Failed to create export file")
+            outputFile = file
+            val stream = context.contentResolver.openOutputStream(file.uri, "wt")
+                ?: throw IOException("Failed to open export file")
+            stream.use { copy(sourcePath, it, onProgress = onProgress) }
+            file
+        } catch (error: Throwable) {
+            outputFile?.delete()
+            throw error
         } finally {
-            temporaryFiles.forEach { it.delete() };
+            temporaryFile?.delete()
+            remuxedFiles.forEach { it.delete() }
         }
     }
 
@@ -131,31 +130,85 @@ class VideoExport {
      * is an ordinary file.
      */
     private suspend fun remuxHlsStore(context: Context, path: String, onProgress: ((Double) -> Unit)?): File? = withContext(Dispatchers.IO) {
-        val store = HlsSegmentStore.open(File(path)) ?: return@withContext null;
+        val store = HlsSegmentStore.open(File(path)) ?: return@withContext null
         if (!store.isComplete)
-            throw IOException("The download is not complete yet");
+            throw IOException("The download is not complete yet")
 
-        Logger.i(TAG, "Remuxing HLS segments to MP4.");
-        val target = File(context.cacheDir, "${UUID.randomUUID()}.mp4");
-        val remuxer = FFmpegPipeRemuxer(target);
+        Logger.i(TAG, "Remuxing HLS segments to MP4.")
+        val target = File.createTempFile("hls-export-", ".mp4", context.cacheDir)
+        val remuxer = FFmpegPipeRemuxer(target)
         try {
-            remuxer.start();
-            store.readMap()?.let { remuxer.write(it) };
+            remuxer.start()
+            store.readMap()?.let { remuxer.write(it) }
             for (i in 0 until store.segmentCount) {
-                ensureActive();
-                remuxer.write(store.readSegment(i));
+                ensureActive()
+                remuxer.write(store.readSegment(i))
                 if (onProgress != null && i % 16 == 0) {
-                    val progress = i / store.segmentCount.toDouble();
-                    withContext(Dispatchers.Main) { onProgress(progress) };
+                    val progress = i / store.segmentCount.toDouble()
+                    withContext(Dispatchers.Main) { onProgress(progress) }
                 }
             }
-            remuxer.finish();
-            return@withContext target;
+            remuxer.finish()
+            return@withContext target
         } catch (ex: Throwable) {
-            target.delete();
-            throw ex;
+            target.delete()
+            throw ex
         } finally {
-            remuxer.abort();
+            remuxer.abort()
+        }
+    }
+
+    private suspend fun exportAudio(context: Context, input: String, output: File, onProgress: ((Double) -> Unit)?) = withContext(Dispatchers.IO) {
+        var artwork: File? = null
+        suspend fun convert(cover: File?) {
+            val streams = if (cover != null)
+                " -i ${ffmpegArg(cover.absolutePath)} -map 0:a:0 -map 1:v:0 -c:v copy -disposition:v:0 attached_pic"
+            else " -map 0:a:0 -vn"
+            // The bundled FFmpeg has an AAC encoder, but no MP3 encoder.
+            val command = "-y -i ${ffmpegArg(input)}$streams -c:a aac -b:a 192k" +
+                " -metadata title=${ffmpegArg(videoLocal.name)}" +
+                " -metadata artist=${ffmpegArg(videoLocal.author.name)}" +
+                " ${ffmpegArg(output.absolutePath)}"
+            executeFfmpeg(command, videoLocal.duration.toDouble(), onProgress)
+        }
+        try {
+            try {
+                videoLocal.thumbnails.getHQThumbnail()?.let { url ->
+                    val glide = Glide.with(context.applicationContext)
+                    val request = glide.asBitmap().load(url).disallowHardwareConfig()
+                        .fitCenter().submit(1024, 1024)
+                    try {
+                        val bitmap = runInterruptible { request.get(10, TimeUnit.SECONDS) }
+                        val file = File.createTempFile("playlist-audio-", ".jpg", context.cacheDir)
+                        artwork = file
+                        file.outputStream().use {
+                            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it))
+                                throw IOException("Could not prepare export artwork")
+                        }
+                    } finally {
+                        glide.clear(request)
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Logger.w(TAG, "Could not load export artwork; exporting audio without it", error)
+                artwork?.delete()
+                artwork = null
+            }
+            if (artwork != null) {
+                try {
+                    convert(artwork)
+                    return@withContext
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Logger.w(TAG, "Could not embed export artwork; retrying audio without it", error)
+                }
+            }
+            convert(null)
+        } finally {
+            artwork?.delete()
         }
     }
 
@@ -183,49 +236,52 @@ class VideoExport {
     }
 
     private suspend fun combine(inputPathAudio: String?, inputPathVideo: String?, inputPathSubtitles: String?, outputPath: String, duration: Double, onProgress: ((Double) -> Unit)? = null) = withContext(Dispatchers.IO) {
-        suspendCancellableCoroutine { continuation ->
-            val cmdBuilder = StringBuilder("-y")
-            var counter = 0
+        val cmdBuilder = StringBuilder("-y")
+        var counter = 0
 
-            if (inputPathVideo != null) {
-                cmdBuilder.append(" -i ${ffmpegArg(inputPathVideo)}")
-            }
-            if (inputPathAudio != null) {
-                cmdBuilder.append(" -i ${ffmpegArg(inputPathAudio)}")
-            }
-            if (inputPathSubtitles != null) {
-                val subtitleExtension = File(inputPathSubtitles).extension.lowercase()
-                when (subtitleExtension) {
-                    "srt", "vtt" -> {}
-                    else -> throw Exception("Unsupported subtitle format: $subtitleExtension")
-                }
-
-                cmdBuilder.append(" -i ${ffmpegArg(inputPathSubtitles)}")
+        if (inputPathVideo != null) {
+            cmdBuilder.append(" -i ${ffmpegArg(inputPathVideo)}")
+        }
+        if (inputPathAudio != null) {
+            cmdBuilder.append(" -i ${ffmpegArg(inputPathAudio)}")
+        }
+        if (inputPathSubtitles != null) {
+            val subtitleExtension = File(inputPathSubtitles).extension.lowercase()
+            when (subtitleExtension) {
+                "srt", "vtt" -> {}
+                else -> throw Exception("Unsupported subtitle format: $subtitleExtension")
             }
 
-            if (inputPathVideo != null) {
-                cmdBuilder.append(" -map ${counter++}:v")
-            }
-            if (inputPathAudio != null) {
-                cmdBuilder.append(" -map ${counter++}:a")
-            }
+            cmdBuilder.append(" -i ${ffmpegArg(inputPathSubtitles)}")
+        }
 
-            if (inputPathSubtitles != null) {
-                cmdBuilder.append(" -map ${counter++}")
-                cmdBuilder.append(" -c:s mov_text")
-            }
+        if (inputPathVideo != null) {
+            cmdBuilder.append(" -map ${counter++}:v")
+        }
+        if (inputPathAudio != null) {
+            cmdBuilder.append(" -map ${counter++}:a")
+        }
 
-            if (inputPathVideo != null) {
-                cmdBuilder.append(" -c:v copy")
-            }
-            if (inputPathAudio != null) {
-                cmdBuilder.append(" -c:a copy")
-            }
+        if (inputPathSubtitles != null) {
+            cmdBuilder.append(" -map ${counter++}")
+            cmdBuilder.append(" -c:s mov_text")
+        }
 
-            cmdBuilder.append(" ${ffmpegArg(outputPath)}")
+        if (inputPathVideo != null) {
+            cmdBuilder.append(" -c:v copy")
+        }
+        if (inputPathAudio != null) {
+            cmdBuilder.append(" -c:a copy")
+        }
 
-            val cmd = cmdBuilder.toString()
-            Logger.i(TAG, "Used command: $cmd");
+        cmdBuilder.append(" ${ffmpegArg(outputPath)}")
+
+        executeFfmpeg(cmdBuilder.toString(), duration, onProgress)
+    }
+
+    private suspend fun executeFfmpeg(cmd: String, duration: Double, onProgress: ((Double) -> Unit)?) = withContext(Dispatchers.IO) {
+        suspendCancellableCoroutine<Unit> { continuation ->
+            Logger.i(TAG, "Starting media export conversion")
 
             val statisticsCallback = StatisticsCallback { statistics ->
                 val time = statistics.time.toDouble() / 1000.0
@@ -288,6 +344,7 @@ class VideoExport {
                 val buffer = ByteArray(bufferSize)
                 val totalBytes = srcFile.length()
                 var bytesCopied: Long = 0
+                var lastProgressTime = 0L
 
                 if (totalBytes == 0L) {
                     onProgress?.let {
@@ -300,16 +357,21 @@ class VideoExport {
 
                 var bytesRead: Int
                 while (inputStream.read(buffer).also { bytesRead = it } != -1) {
+                    currentCoroutineContext().ensureActive()
                     outputStream.write(buffer, 0, bytesRead)
                     bytesCopied += bytesRead.toLong()
 
-                    onProgress?.let {
+                    val now = System.currentTimeMillis()
+                    if (onProgress != null && (now - lastProgressTime >= 100 || bytesCopied == totalBytes)) {
+                        lastProgressTime = now
                         val progress = (bytesCopied / totalBytes.toDouble()).coerceIn(0.0, 1.0)
                         withContext(Dispatchers.Main) {
-                            it(progress)
+                            onProgress(progress)
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 throw IOException("Error occurred while copying file: ${e.message}", e)
             } finally {
@@ -348,6 +410,19 @@ class VideoExport {
     }
 
     companion object {
+        private val audioTemporaryFileLock = Any()
+        private var audioCacheCleaned = false
         private const val TAG = "VideoExport"
+
+        private fun createAudioTemporaryFile(context: Context): File = synchronized(audioTemporaryFileLock) {
+            // A killed process cannot run finally; remove its abandoned conversions once per process.
+            if (!audioCacheCleaned) {
+                context.cacheDir.listFiles { file ->
+                    file.isFile && file.name.startsWith("playlist-audio-") && file.extension in setOf("m4a", "jpg")
+                }?.forEach { it.delete() }
+                audioCacheCleaned = true
+            }
+            File.createTempFile("playlist-audio-", ".m4a", context.cacheDir)
+        }
     }
 }
