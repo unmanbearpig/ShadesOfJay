@@ -450,13 +450,19 @@ class StateDownloads {
             e.videoSource.map { it.filePath } +
             e.audioSource.map { it.filePath } +
             e.subtitlesSources.map { it.filePath }});
+        // This runs every time the main activity is created, which can happen while the download
+        // service is still writing. Deleting a file that is being written leaves the writer going
+        // into an unlinked file, and the download then fails with "Video file missing after download".
+        val downloadingFiles = getDownloading().flatMap { listOfNotNull(it.videoFilePath, it.audioFilePath, it.subtitleFilePath) };
 
         var totalDeleted: Long = 0;
         var totalDeletedCount = 0;
         _downloadsDirectory.listFiles()?.let {
             for(file in it) {
                 val absUrl = file.absolutePath;
-                if(!validFiles.contains(absUrl)) {
+                // "$path." also covers a download's temporary files (.pipe, .umpparts)
+                val isDownloading = downloadingFiles.any { absUrl == it || absUrl.startsWith("$it.") };
+                if(!validFiles.contains(absUrl) && !isDownloading) {
                     Logger.i("StateDownloads", "Deleting unresolved ${file.name}");
                     totalDeletedCount++;
                     totalDeleted += file.length();
