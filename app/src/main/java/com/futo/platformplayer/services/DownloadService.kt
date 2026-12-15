@@ -50,6 +50,7 @@ class DownloadService : Service() {
     private val TAG = "DownloadService";
 
     private val DOWNLOAD_NOTIF_ID = 3;
+    private val WATCHED_RETRIES = 5;
     private val DOWNLOAD_NOTIF_CHANNEL_ID = "downloadChannel";
     private val DOWNLOAD_NOTIF_CHANNEL_NAME = "Downloads";
 
@@ -234,9 +235,37 @@ class DownloadService : Service() {
         stopService(this);
     }
 
+    // How often the download of the open video was tried again after it failed
+    private val _watchedRetries = HashMap<VideoDownload, Int>();
+
+    /**
+     * Puts the failed download of the video that is open in the player back in the queue, a few
+     * times: its player is waiting for what is still missing.
+     */
+    private suspend fun retryIfWatched(download: VideoDownload, ex: Throwable) {
+        if(ex is CancellationException || (ex is DownloadException && !ex.isRetryable))
+            return;
+        if(!StateDownloads.instance.isWatchedDownload(download))
+            return;
+        val attempt = synchronized(_watchedRetries) {
+            val next = (_watchedRetries[download] ?: 0) + 1;
+            _watchedRetries[download] = next;
+            next;
+        };
+        if(attempt > WATCHED_RETRIES)
+            return;
+        Logger.i(TAG, "Download [${download.name}] of the open video is tried again in ${attempt * 2}s (attempt $attempt)");
+        delay(2000L * attempt);
+        if(download.isCancelled || !StateDownloads.instance.isWatchedDownload(download) || !StateDownloads.instance.getDownloading().contains(download))
+            return;
+        download.changeState(VideoDownload.State.QUEUED);
+        _ignore.remove(download);
+    }
+
     private suspend fun runDownload(currentVideo: VideoDownload) {
         try {
             doDownload(currentVideo);
+            synchronized(_watchedRetries) { _watchedRetries.remove(currentVideo); };
         }
         catch(ex: SocketException) {
             requeueIfInterrupted(currentVideo, ex);
@@ -253,6 +282,7 @@ class DownloadService : Service() {
 
             //Give it a sec
             delay(500);
+            retryIfWatched(currentVideo, ex);
         }
         catch(ex: Throwable) {
             requeueIfInterrupted(currentVideo, ex);
@@ -292,6 +322,7 @@ class DownloadService : Service() {
 
             //Give it a sec
             delay(500);
+            retryIfWatched(currentVideo, ex);
         }
         StateDownloads.instance.updateDownloading(currentVideo);
     }

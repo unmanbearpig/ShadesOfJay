@@ -830,26 +830,41 @@ class VideoDownload {
                 .array()
         }
 
-        val playlistResp = client.get(hlsUrl, mutableMapOf(), modifier)
+        // Twitch now and then answers with a playlist that is cut off, the next try gets the whole one
+        var playlistAttempt = 0
+        val variantPlaylist = run {
+            while (true) {
+                val playlistResp = client.get(hlsUrl, mutableMapOf(), modifier)
 
-        if (!playlistResp.isOk) {
-            playlistResp.close();
-            throw IllegalStateException("Failed to get variant playlist: ${playlistResp.code}");
+                if (!playlistResp.isOk) {
+                    playlistResp.close();
+                    throw IllegalStateException("Failed to get variant playlist: ${playlistResp.code}");
+                }
+
+                val vpContent = playlistResp.body?.string()
+                    ?: throw IllegalStateException("Variant playlist content is empty")
+
+                val playlist = HLS.parseVariantPlaylist(vpContent, hlsUrl)
+                // A playlist that is still growing, or that came in short, must not pass for the whole video
+                val playlistEnded = playlist.segments.any { it is HLS.EndListSegment }
+                val playlistSeconds = playlist.segments.filterIsInstance<HLS.MediaSegment>().sumOf { it.duration }
+                val videoSeconds = videoDetails?.duration ?: 0
+                Logger.i(TAG, "HLS playlist for '$name': ${playlistSeconds.toLong()}s of ${videoSeconds}s, type ${playlist.playlistType}, ended $playlistEnded")
+                val problem = if (!playlistEnded)
+                    "The HLS playlist has no end yet, the video is still live or the playlist came in cut off"
+                else if (videoSeconds > 60 && playlistSeconds < videoSeconds * 0.5)
+                    "The HLS playlist only covers ${playlistSeconds.toLong()}s of the ${videoSeconds}s video"
+                else null
+                if (problem == null)
+                    return@run playlist
+                if (++playlistAttempt >= HLS_PLAYLIST_TRIES)
+                    throw IllegalStateException(problem)
+                Logger.w(TAG, "Download '$name' fetches the playlist again (try ${playlistAttempt + 1}): $problem")
+                delay(1500L * playlistAttempt)
+            }
+            @Suppress("UNREACHABLE_CODE")
+            throw IllegalStateException("unreachable")
         }
-
-        val vpContent = playlistResp.body?.string()
-            ?: throw IllegalStateException("Variant playlist content is empty")
-
-        val variantPlaylist = HLS.parseVariantPlaylist(vpContent, hlsUrl)
-        // A playlist that is still growing, or that came in short, must not pass for the whole video
-        val playlistEnded = variantPlaylist.segments.any { it is HLS.EndListSegment }
-        val playlistSeconds = variantPlaylist.segments.filterIsInstance<HLS.MediaSegment>().sumOf { it.duration }
-        val videoSeconds = videoDetails?.duration ?: 0
-        Logger.i(TAG, "HLS playlist for '$name': ${playlistSeconds.toLong()}s of ${videoSeconds}s, type ${variantPlaylist.playlistType}, ended $playlistEnded")
-        if (!playlistEnded)
-            throw IllegalStateException("The HLS playlist has no end yet, the video is still live or the playlist came in cut off")
-        if (videoSeconds > 60 && playlistSeconds < videoSeconds * 0.5)
-            throw IllegalStateException("The HLS playlist only covers ${playlistSeconds.toLong()}s of the ${videoSeconds}s video")
         val hlsDec = variantPlaylist.decryptionInfo
         val useDecryption = hlsDec != null && !hlsDec.method.equals("NONE", ignoreCase = true)
         var keyBytes: ByteArray? = null
@@ -1579,6 +1594,12 @@ class VideoDownload {
             // Tells a later attempt whether what is stored is still the same file. The url is of
             // no use for that, sources hand out a new one every time
             val storeKey = "file $sourceLength ${head["last-modified"] ?: ""} ${head["etag"] ?: ""}".replace('\n', ' ').replace('\r', ' ');
+            // A track that an earlier attempt finished is a plain file of the full length
+            if(sourceLength > 0 && targetFile.isFile && !PartialFileStore.isStore(targetFile) && targetFile.length() == sourceLength) {
+                Logger.i(TAG, "Download $name is already complete");
+                onProgress(sourceLength, sourceLength, 0);
+                return sourceLength;
+            }
             try {
                 downloadSource_RangesToStore(name, client, modifier, videoUrl, targetFile, sourceLength, storeKey, 1024*512, concurrency, onProgress);
             }
@@ -2070,6 +2091,7 @@ class VideoDownload {
         const val HLS_CONTAINER = "application/vnd.apple.mpegurl";
         private const val HLS_STORE_EXTENSION = "hls";
         private const val HLS_SEGMENT_RETRIES = 3;
+        private const val HLS_PLAYLIST_TRIES = 4;
         private const val HLS_MAX_PARALLEL = 6;
 
         private const val UMP_PARALLEL_MIN_SLICE_SEC = 20L;
