@@ -1507,8 +1507,13 @@ class VideoDetailView : ConstraintLayout {
                 ?: StateDownloads.instance.getPartialVideo(videoDetail);
             video = videoDetail;
             // With "Download videos you watch" the video downloads and plays from the download
-            if (videoLocal == null && !_isCasting)
+            if (videoLocal == null && !_isCasting) {
                 awaitAutoDownload = StateDownloads.instance.startAutoDownload(videoDetail);
+                if (!awaitAutoDownload)
+                    StateDownloads.instance.takeAutoDownloadProblem(videoDetail.id)?.let {
+                        UIDialogs.appToast("Not downloading this video: $it", true);
+                    };
+            }
         }
         this.videoLocal = videoLocal;
         this.video = video;
@@ -1977,6 +1982,9 @@ class VideoDetailView : ConstraintLayout {
             else {
                 Logger.i(TAG, "Automatic download of [${videoDetail.name}] has nothing to play, playing online");
                 withContext(Dispatchers.IO) { StateDownloads.instance.cancelAutoDownload(videoDetail.id); };
+                val problem = StateDownloads.instance.takeAutoDownloadProblem(videoDetail.id)
+                    ?: "it had nothing to play after ${AUTO_DOWNLOAD_WAIT_MS / 1000} seconds";
+                UIDialogs.appToast("Playing online, the automatic download did not work: $problem", true);
             }
             setLoading(false);
             loadCurrentVideo(resumePositionMs);

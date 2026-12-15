@@ -1658,7 +1658,7 @@ class VideoDownload {
                 reqCount++;
 
                 val demand = store.takeDemand();
-                if(demand >= 0) {
+                if(demand >= 0 && demand != cursor) {
                     Logger.i(TAG, "Download $name moves to ${demand * 100 / sourceLength}%, a player waits there");
                     cursor = demand;
                 }

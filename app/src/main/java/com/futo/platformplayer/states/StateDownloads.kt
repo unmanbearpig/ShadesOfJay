@@ -194,20 +194,53 @@ class StateDownloads {
         }
     }
 
+    // Why the last automatic download did not happen, for the video it was about
+    @Volatile
+    private var _autoDownloadNote: Pair<String, String>? = null;
+
+    /** Records why the automatic download of the video [id] did not start or failed. */
+    fun noteAutoDownloadProblem(id: PlatformID, reason: String) {
+        Logger.i(TAG, "Automatic download of [${id.value}] not possible: $reason");
+        _autoDownloadNote = Pair(id.value ?: "", reason);
+    }
+    /** The reason noted for the video [id] since the last call, null when there was none. */
+    fun takeAutoDownloadProblem(id: PlatformID): String? {
+        val note = _autoDownloadNote ?: return null;
+        if(note.first != (id.value ?: ""))
+            return null;
+        _autoDownloadNote = null;
+        return note.second;
+    }
+
     /**
      * Starts downloading [video] by itself when the setting asks for it, the device is on Wi-Fi
-     * or Ethernet, and the download plays while it runs. Returns whether a download was started.
+     * or Ethernet, and the download plays while it runs. Returns whether a download was started,
+     * when not for a reason worth telling it is left in [takeAutoDownloadProblem].
      */
     fun startAutoDownload(video: IPlatformVideoDetails): Boolean {
         try {
             if(!Settings.instance.downloads.autoDownloadOnPlay)
                 return false;
-            if(video is VideoLocal || video.isLive || !canPlayWhileDownloading(video))
-                return false;
-            if(!Settings.instance.downloads.shouldDownload() || !StateApp.instance.isNetworkState(StateApp.NetworkState.WIFI, StateApp.NetworkState.ETHERNET))
+            _autoDownloadNote = null;
+            if(video is VideoLocal || video.isLive)
                 return false;
             if(isDownloaded(video.id) || findDownload(video.id) != null)
                 return false;
+            if(!canPlayWhileDownloading(video)) {
+                val descriptor = video.video;
+                val kinds = (descriptor.videoSources.map { it.javaClass.simpleName }
+                    + (if(descriptor is VideoUnMuxedSourceDescriptor) descriptor.audioSources.map { it.javaClass.simpleName } else listOf())).distinct();
+                noteAutoDownloadProblem(video.id, "its streams don't play while they download (${kinds.joinToString(", ")})");
+                return false;
+            }
+            if(!Settings.instance.downloads.shouldDownload()) {
+                noteAutoDownloadProblem(video.id, "the network is metered and downloads are set to wait for an unmetered one");
+                return false;
+            }
+            if(!StateApp.instance.isNetworkState(StateApp.NetworkState.WIFI, StateApp.NetworkState.ETHERNET)) {
+                noteAutoDownloadProblem(video.id, "the device is not on Wi-Fi (network: ${StateApp.instance.getCurrentNetworkState()})");
+                return false;
+            }
 
             var pixels = Settings.instance.playback.getCurrentPreferredQualityPixelCount();
             if(pixels <= 0)
@@ -236,6 +269,7 @@ class StateDownloads {
         }
         catch(ex: Throwable) {
             Logger.e(TAG, "Failed to start the automatic download of ${video.name}", ex);
+            noteAutoDownloadProblem(video.id, ex.message ?: ex.javaClass.simpleName);
             return false;
         }
     }

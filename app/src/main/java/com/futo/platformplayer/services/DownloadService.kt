@@ -24,6 +24,7 @@ import com.futo.platformplayer.states.Announcement
 import com.futo.platformplayer.states.AnnouncementType
 import com.futo.platformplayer.states.StateAnnouncement
 import com.futo.platformplayer.states.StateDownloads
+import com.futo.platformplayer.toHumanBytesSize
 import com.futo.platformplayer.stores.FragmentedStorage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -244,6 +245,8 @@ class DownloadService : Service() {
                 msg = "Downloading disabled on current network";
 
             Logger.e(TAG, "Failed download [${currentVideo.name}]: ${msg}", ex);
+            if(currentVideo.auto != null)
+                StateDownloads.instance.noteAutoDownloadProblem(currentVideo.id, msg ?: "the connection failed");
             currentVideo.error = msg;
             currentVideo.changeState(VideoDownload.State.ERROR);
             _ignore.add(currentVideo);
@@ -255,6 +258,10 @@ class DownloadService : Service() {
             requeueIfInterrupted(currentVideo, ex);
             //if(ex is ScriptReloadRequiredException)
             Logger.e(TAG, "Download failed", ex);
+            // The player waiting for an automatic download tells why it plays online instead.
+            // Noted before the download goes away, that is what the player notices
+            if(ex !is CancellationException && currentVideo.auto != null)
+                StateDownloads.instance.noteAutoDownloadProblem(currentVideo.id, ex.message ?: ex.javaClass.simpleName);
             if(currentVideo.video == null && currentVideo.videoDetails == null) {
                 //Corrupt?
                 Logger.w(TAG, "Video had no video or videodetail, removing download");
@@ -342,7 +349,7 @@ class DownloadService : Service() {
             // An automatic download has to fit, older automatic downloads make room for it
             val needed = download.estimatedSize() - download.storedBytes() + AutoDownloadPolicy.RESERVED_BYTES;
             if(!StateDownloads.instance.makeRoomForAutoDownload(needed, download))
-                throw DownloadException("Not enough free space for the automatic download", false);
+                throw DownloadException("Not enough free space, it needs ${needed.toHumanBytesSize()} and ${StateDownloads.instance.getFreeBytes().toHumanBytesSize()} is free", false);
         }
         download.changeState(VideoDownload.State.DOWNLOADING);
         notifyDownload(download);
