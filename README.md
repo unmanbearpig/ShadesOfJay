@@ -1,3 +1,77 @@
+# ShadesOfJay
+
+ShadesOfJay is a modified version of [Grayjay](https://grayjay.app), FUTO's Android app that plays videos from YouTube, Twitch and other sites through source plugins. This is an unofficial personal fork. FUTO did not write or review the changes listed here. The code stays under FUTO's [Source First License 1.1](./LICENSE.md).
+
+The fork is based on Grayjay master from 2026-11-28. Upstream's README follows [below](#platformplayer).
+
+## Play a video while it downloads
+
+Start a download, open the Downloads tab and tap the video under Downloading. It plays from the part that is already on the device. Opening the same video from a feed or from search does the same.
+
+- Seeking works across the whole video. If you seek to a part that has not arrived yet, the download jumps there and playback continues when those segments land.
+- When the download finishes, the player keeps reading the same file. Playback goes on without a gap or a reload, and from then on the video plays offline.
+- A download that fails or gets interrupted continues from the segments it already has. Upstream starts it again from zero.
+- Segments download in parallel, up to 6 at once. Settings > Downloads > ByteRange Concurrency sets the number.
+
+This works for HLS downloads, which covers Twitch VODs. YouTube downloads play after they finish, as in upstream.
+
+### How it works
+
+Upstream downloads every HLS segment and then has FFmpeg merge them into an MP4. The video file exists only after that last step.
+
+ShadesOfJay keeps the segments as the server delivers them. `HlsSegmentStore` appends each decrypted segment to one data file and records its position in an index file next to it, so segments can arrive in any order. `LocalHlsDataSource` gives the player a playlist of the complete video and makes it wait on any segment that is missing. The segment the player waits on is the next one the downloader fetches. FFmpeg takes no part in the download, so finishing a download changes nothing on disk.
+
+Export remuxes a stored download to MP4.
+
+## Other changes
+
+### Downloads
+
+- The app warns before it starts a download that is larger than the free space, with a "Download anyway" option.
+- Settings > Downloads > Import downloads from folder moves `<youtubeId>.mp4`, `.mkv` or `.webm` files, such as ones fetched with yt-dlp, into the app. It registers them as downloads and fetches their metadata from the source.
+- The app estimates the size and progress of an HLS download from the video's duration, and the size on the download card updates during the download.
+- Fixed the "Video file missing after download" failure. The startup cleanup deleted files that a running download was still writing.
+- Removing an unfinished download deletes its partial files.
+
+### Feed filters
+
+- Per-channel filters. Subscription Settings > Feed filters takes regex rules on video titles, either "Hide matching" or "Show only matching", and a minimum and maximum length. The editor previews the rules against the channel's videos. A channel page with filters gets a Filtered/All toggle that shows how many videos the filters hide.
+- Global filters. The same rules for every channel, under Settings > Subscriptions > Global feed filters or the filter pill at the top of the subscriptions feed. They apply to the subscriptions feed, channel pages, Home, Search and new video notifications.
+- Hide watched videos. Settings > Subscriptions > Hide watched videos hides videos you watched past 70% on Home, Search, channel pages and in recommendations, so autoplay skips them too.
+- The subscriptions feed hides posts.
+
+### Blocking creators
+
+"Hide Creator from Home" is now "Block Creator". A blocked creator disappears from Home, Search, subscriptions, recommendations, shorts and the TV screens. You block a creator from a video's options menu or from the top bar of their channel page. Settings > Home > Blocked Creators lists the blocked creators and unblocks them.
+
+### Subscriptions
+
+- "Don't refresh" in Subscription Settings stops the app from fetching a channel. Its cached videos stay in the feed.
+- Channel search and search suggestions skip sources that have Search turned off.
+
+### Updates
+
+Automatic update checks are off, because an upstream release would replace the fork.
+
+## Building ShadesOfJay
+
+You need JDK 17 and the Android SDK.
+
+```sh
+git clone https://github.com/unmanbearpig/ShadesOfJay.git
+cd ShadesOfJay
+git -c url."https://gitlab.futo.org/videostreaming/".insteadOf="https://github.com/unmanbearpig/" submodule update --init --recursive
+./gradlew :app:assembleUnstableDebug
+```
+
+The submodule URLs in `.gitmodules` are relative to FUTO's GitLab. The `-c url...insteadOf` option points them back there.
+
+The APK lands in `app/build/outputs/apk/unstable/debug/`. The unstable build has the app id `com.futo.platformplayer.d`, so it installs next to the official app.
+
+The `main` branch holds the fork. `master` mirrors upstream.
+
+---
+
 # PlatformPlayer
 
 The FUTO media app endeavours creating infrastructure for creators to have their content hosted by someone else but at the same time having creators retain full ownership of their content. We want creators to feel like they are publishing to the world, and we want multiple indexers competing with each other to do a good job connecting consumers to creators and their content.
