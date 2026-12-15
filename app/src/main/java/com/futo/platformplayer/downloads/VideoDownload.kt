@@ -697,58 +697,6 @@ class VideoDownload {
         return cipher.doFinal(encryptedSegment)
     }
 
-    // Remuxes the concatenated HLS segments (raw TS or init map + fMP4 fragments) into the target container.
-    private suspend fun remuxSegments(inputFile: File, targetFile: File) = withContext(Dispatchers.IO) {
-        suspendCancellableCoroutine { continuation ->
-            val cmd = "-i \"${inputFile.absolutePath}\" -c copy \"${targetFile.absolutePath}\""
-            val recentLogs = ArrayDeque<String>()
-
-            val statisticsCallback = StatisticsCallback { _ ->
-                //No callback
-            }
-
-            val executorService = Executors.newSingleThreadExecutor()
-
-            val session = FFmpegKit.executeAsync(
-                cmd,
-                { completedSession ->
-                    executorService.shutdown()
-
-                    if (ReturnCode.isSuccess(completedSession.returnCode)) {
-                        continuation.resumeWith(Result.success(Unit))
-                    } else {
-                        val returnCode = completedSession.returnCode
-                        val error = when {
-                            ReturnCode.isCancel(returnCode) -> RuntimeException("Command cancelled")
-                            // FFmpeg returns AVERROR(ENOSPC) when the output can't be written
-                            returnCode?.value == -28 -> Exception("Not enough space on device")
-                            else -> RuntimeException(
-                                "Command failed with state '${completedSession.state}' " +
-                                        "and return code $returnCode: " +
-                                        synchronized(recentLogs) { recentLogs.joinToString(" | ") })
-                        }
-                        continuation.resumeWithException(error)
-                    }
-                },
-                { log ->
-                    Logger.v(TAG, log.message)
-                    val message = log.message.trim()
-                    if (message.isNotEmpty()) synchronized(recentLogs) {
-                        recentLogs.addLast(message)
-                        while (recentLogs.size > 3) recentLogs.removeFirst()
-                    }
-                },
-                statisticsCallback,
-                executorService
-            )
-
-            continuation.invokeOnCancellation {
-                session.cancel()
-                executorService.shutdownNow()
-            }
-        }
-    }
-
     private suspend fun downloadHlsSource(name: String, client: ManagedHttpClient, modifier: IRequestModifier?, hlsUrl: String, targetFile: File, onProgress: (Long, Long, Long) -> Unit): Long {
         if (targetFile.exists())
             targetFile.delete()
@@ -786,13 +734,9 @@ class VideoDownload {
                 .array()
         }
 
-        // Segments are appended to one file next to the target. The system can evict files from
-        // cacheDir while a long stream downloads, and FFmpeg's concat: input opens every segment at once.
-        val segmentsFile = File(targetFile.parentFile, "${targetFile.name}.segments")
-        if (segmentsFile.exists())
-            segmentsFile.delete()
-        val segmentsOut = FileOutputStream(segmentsFile)
-        var segmentsOutClosed = false
+        // Segments are streamed into FFmpeg as they download, so only the remuxed file takes disk
+        // space. Storing them first needed room for two copies, which long streams often don't have.
+        val remuxer = FFmpegPipeRemuxer(targetFile)
         try {
             val playlistResp = client.get(hlsUrl, mutableMapOf(), modifier)
 
@@ -822,6 +766,8 @@ class VideoDownload {
                     staticIvBytes = hlsDec.iv.hexStringToByteArray()
                 }
             }
+
+            remuxer.start()
 
             val mediaSequence = variantPlaylist.mediaSequence ?: 0L
             val rangeOffsets = mutableMapOf<String, Long>()
@@ -862,7 +808,7 @@ class VideoDownload {
                     throw IllegalStateException("HLS MAP segment too large to handle.")
                 }
 
-                segmentsOut.write(mapBytes)
+                remuxer.write(mapBytes)
                 downloadedTotalLength += mapBytes.size
             }
 
@@ -922,7 +868,7 @@ class VideoDownload {
                 }
                 val expectedTotal = avgLen * (totalSegments - 1) + segmentLength
 
-                segmentsOut.write(segmentBytes)
+                remuxer.write(segmentBytes)
                 downloadedTotalLength += segmentLength
 
                 bytesSinceLastSpeedUpdate += segmentLength
@@ -940,11 +886,10 @@ class VideoDownload {
 
             if (downloadedTotalLength == 0L)
                 throw IllegalStateException("HLS playlist has no segments")
-            segmentsOut.close()
-            segmentsOutClosed = true
-            remuxSegments(segmentsFile, targetFile)
+            remuxer.finish()
             Logger.i(TAG, "Finished HLS Source for $name")
         } catch (ioex: IOException) {
+            remuxer.abort()
             if (targetFile.exists())
                 targetFile.delete()
             if (ioex.message?.contains("ENOSPC") == true)
@@ -952,14 +897,13 @@ class VideoDownload {
             else
                 throw ioex
         } catch (ex: Throwable) {
+            remuxer.abort()
             if (targetFile.exists())
                 targetFile.delete()
             throw ex
         }
         finally {
-            if (!segmentsOutClosed)
-                segmentsOut.close()
-            segmentsFile.delete()
+            remuxer.abort()
         }
 
         return downloadedTotalLength
