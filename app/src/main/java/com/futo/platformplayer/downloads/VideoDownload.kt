@@ -548,7 +548,9 @@ class VideoDownload {
                         lastVideoLength = length;
                         lastVideoRead = totalRead;
                         downloadSpeedVideo = speed;
-                        if(videoFileSize == null)
+                        // Keeps updating: estimated lengths (HLS) improve as the download goes, and a
+                        // size saved by an earlier attempt would otherwise stick
+                        if(lastVideoLength > 0)
                             videoFileSize = lastVideoLength;
 
                         val totalLength = lastVideoLength + lastAudioLength;
@@ -574,7 +576,7 @@ class VideoDownload {
                             // HLS segments are concatenated into an MP4 file during download,
                             // so override the container for local playback/casting
                             videoOverrideContainer = "video/mp4";
-                            downloadHlsSource("Video", client, videoModifier, videoSource!!.getVideoUrl(), File(downloadDir, videoFileName!!), progressCallback)
+                            downloadHlsSource("Video", client, videoModifier, videoSource!!.getVideoUrl(), File(downloadDir, videoFileName!!), estimateHlsSize(videoSource!!.bitrate), progressCallback)
                         }
                         else -> downloadFileSource("Video", client, videoModifier, videoSource!!.getVideoUrl(), File(downloadDir, videoFileName!!), progressCallback)
                     }
@@ -605,7 +607,7 @@ class VideoDownload {
                         lastAudioLength = length;
                         lastAudioRead = totalRead;
                         downloadSpeedAudio = speed;
-                        if(audioFileSize == null)
+                        if(lastAudioLength > 0)
                             audioFileSize = lastAudioLength;
 
                         val totalLength = lastVideoLength + lastAudioLength;
@@ -631,7 +633,7 @@ class VideoDownload {
                             // HLS segments are concatenated into an MP4 file during download,
                             // so override the container for local playback/casting
                             audioOverrideContainer = "audio/mp4";
-                            downloadHlsSource("Audio", client, audioModifier, audioSource!!.getAudioUrl(), File(downloadDir, audioFileName!!), progressCallback)
+                            downloadHlsSource("Audio", client, audioModifier, audioSource!!.getAudioUrl(), File(downloadDir, audioFileName!!), estimateHlsSize(audioSource!!.bitrate), progressCallback)
                         }
                         else -> downloadFileSource("Audio", client, audioModifier, audioSource!!.getAudioUrl(), File(downloadDir, audioFileName!!), progressCallback)
                     }
@@ -697,7 +699,17 @@ class VideoDownload {
         return cipher.doFinal(encryptedSegment)
     }
 
-    private suspend fun downloadHlsSource(name: String, client: ManagedHttpClient, modifier: IRequestModifier?, hlsUrl: String, targetFile: File, onProgress: (Long, Long, Long) -> Unit): Long {
+    private fun estimateHlsSize(bitrate: Int?): Long {
+        val durationSeconds = videoDetails?.duration ?: 0
+        return (bitrate ?: 0).toLong() * durationSeconds / 8
+    }
+
+    /**
+     * Downloads an HLS variant playlist and remuxes it into [targetFile]. [estimatedSize] (from the
+     * advertised bitrate, 0 if unknown) is reported as the length until enough of the stream is
+     * downloaded to extrapolate from. Returns the size of [targetFile].
+     */
+    private suspend fun downloadHlsSource(name: String, client: ManagedHttpClient, modifier: IRequestModifier?, hlsUrl: String, targetFile: File, estimatedSize: Long, onProgress: (Long, Long, Long) -> Unit): Long {
         if (targetFile.exists())
             targetFile.delete()
 
@@ -813,6 +825,8 @@ class VideoDownload {
             }
 
             val totalSegments = variantPlaylist.segments.size
+            val totalDuration = variantPlaylist.segments.sumOf { (it as? HLS.MediaSegment)?.duration ?: 0.0 }
+            var downloadedDuration = 0.0
             var mediaSegmentIndex = 0
 
             var bytesSinceLastSpeedUpdate = 0L
@@ -861,15 +875,18 @@ class VideoDownload {
                     throw IllegalStateException("HLS media segment too large to handle.")
                 }
 
-                val avgLen = if (index == 0) {
-                    segmentLength
-                } else {
-                    if (index > 0) downloadedTotalLength / index else segmentLength
-                }
-                val expectedTotal = avgLen * (totalSegments - 1) + segmentLength
-
                 remuxer.write(segmentBytes)
                 downloadedTotalLength += segmentLength
+                downloadedDuration += segment.duration
+
+                // Extrapolate by playback time, since segment sizes vary a lot (e.g. a static
+                // "starting soon" screen at the start of a stream). Early on, prefer the bitrate estimate.
+                val timeFraction = if (totalDuration > 0) downloadedDuration / totalDuration else 0.0
+                val expectedTotal = when {
+                    estimatedSize > 0 && timeFraction < 0.05 -> maxOf(estimatedSize, downloadedTotalLength)
+                    timeFraction > 0 -> (downloadedTotalLength / timeFraction).toLong()
+                    else -> downloadedTotalLength * totalSegments / (index + 1)
+                }
 
                 bytesSinceLastSpeedUpdate += segmentLength
                 val now = System.currentTimeMillis()
@@ -888,6 +905,7 @@ class VideoDownload {
                 throw IllegalStateException("HLS playlist has no segments")
             remuxer.finish()
             Logger.i(TAG, "Finished HLS Source for $name")
+            return targetFile.length()
         } catch (ioex: IOException) {
             remuxer.abort()
             if (targetFile.exists())
@@ -905,8 +923,6 @@ class VideoDownload {
         finally {
             remuxer.abort()
         }
-
-        return downloadedTotalLength
     }
 
     private fun downloadDashFileSource(name: String, client: ManagedHttpClient, source: IJSDashManifestRawSource, targetFile: File, onProgress: (Long, Long, Long) -> Unit, downloadType: Int = 0, targetFileAudio: File? = null): Long {

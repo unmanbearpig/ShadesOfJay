@@ -561,8 +561,12 @@ class UISlideOverlays {
 
                         slideUpMenuOverlay.onOK.subscribe {
                             //TODO: Fix SubtitleRawSource issue
-                            StateDownloads.instance.download(video, selectedVideoVariant, selectedAudioVariant, null, videoModifier = modifier, audioModifier = modifier);
+                            val videoVariant = selectedVideoVariant
+                            val audioVariant = selectedAudioVariant
                             slideUpMenuOverlay.hide()
+                            confirmDownloadSpace(container.context, video, videoVariant, audioVariant) {
+                                StateDownloads.instance.download(video, videoVariant, audioVariant, null, videoModifier = modifier, audioModifier = modifier);
+                            }
                         }
 
                         withContext(Dispatchers.Main) {
@@ -600,6 +604,33 @@ class UISlideOverlays {
 
             return slideUpMenuOverlay.apply { show() }
 
+        }
+
+        // Sources without their own duration (HLS variants) are estimated from the video's duration.
+        private fun estimateDownloadSize(video: IPlatformVideoDetails, videoSource: IVideoSource?, audioSource: IAudioSource?): Long {
+            val durationSeconds = video.duration
+            val videoSize = VideoHelper.estimateSourceSize(videoSource).takeIf { it > 0 }
+                ?: ((videoSource?.bitrate ?: 0).toLong() * durationSeconds / 8)
+            val audioSize = VideoHelper.estimateSourceSize(audioSource).takeIf { it > 0 }
+                ?: ((audioSource?.bitrate ?: 0).toLong() * durationSeconds / 8)
+            return videoSize + audioSize
+        }
+
+        // Warns before a download that likely doesn't fit. The estimate comes from the advertised
+        // bitrate, and space can be freed while downloading, so the user can start it anyway.
+        fun confirmDownloadSpace(context: Context, video: IPlatformVideoDetails, videoSource: IVideoSource?, audioSource: IAudioSource?, onConfirm: () -> Unit) {
+            val estimate = estimateDownloadSize(video, videoSource, audioSource)
+            val available = StateDownloads.instance.getTotalUsage(true).available
+            if (estimate <= 0 || estimate <= available) {
+                onConfirm()
+                return
+            }
+            UIDialogs.showDialog(context, R.drawable.ic_warning_yellow, "Not enough storage space",
+                "This download needs about ${estimate.toHumanBytesSize()}, but only ${available.toHumanBytesSize()} is free. " +
+                        "It will fail unless you free up space while it downloads.",
+                null, 0,
+                UIDialogs.Action(context.getString(R.string.cancel), {}),
+                UIDialogs.Action("Download anyway", { onConfirm() }, UIDialogs.ActionStyle.PRIMARY))
         }
 
         fun showDownloadVideoOverlay(video: IPlatformVideoDetails, container: ViewGroup, contentResolver: ContentResolver? = null): SlideUpMenuOverlay? {
@@ -963,7 +994,7 @@ class UISlideOverlays {
 
                 menu.hide();
                 val subtitleToDownload = selectedSubtitle;
-                if(selectedAudio != null || (!requiresAudio && selectedVideo != null)) {
+                if(selectedAudio != null || (!requiresAudio && selectedVideo != null)) confirmDownloadSpace(container.context, video, selectedVideo, selectedAudio) {
                     if (subtitleToDownload == null) {
                         StateDownloads.instance.download(video, selectedVideo, selectedAudio, null);
                     } else {
