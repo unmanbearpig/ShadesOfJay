@@ -216,6 +216,8 @@ class StateDownloads {
             val now = System.currentTimeMillis();
             val download = VideoDownload(video, pixels.toLong(), null);
             download.auto = AutoDownloadInfo(now, now, 0);
+            // An HLS manifest downloads from its url alone, so the details at hand will do
+            download.fetchedDetails = video;
             _downloading.save(download);
             Logger.i(TAG, "Automatic download of [${video.name}] started");
 

@@ -17,6 +17,20 @@ Start a download, open the Downloads tab and tap the video under Downloading. It
 
 This works for HLS downloads, which covers Twitch VODs. YouTube downloads play after they finish, as in upstream.
 
+### Download videos you watch
+
+Settings > Downloads > Download videos you watch turns this into the default way to watch. On Wi-Fi or Ethernet, opening a video starts its download and the player plays from that download. Without Wi-Fi, videos stream as usual.
+
+The Downloads tab marks these downloads "Auto". The app deletes them again by these rules:
+
+- With less than 2 GB free, it deletes a download once you watched the video, or left it within the first 5 minutes, or did not touch it for a day.
+- With more free space, it deletes a download once you watched the video and did not touch it for a day.
+- When a new video does not fit, it deletes the automatic downloads you touched longest ago to make room. A video that still does not fit streams as usual.
+
+The app applies the rules when you leave a video and when it starts. A video open in the player is never deleted. Keep in the Downloads tab turns an automatic download into a normal one, and so does downloading the video by hand.
+
+The download service runs the download of the video you are watching next to the one already in progress, so the video you watch does not wait behind the queue.
+
 ### How it works
 
 Upstream downloads every HLS segment and then has FFmpeg merge them into an MP4. The video file exists only after that last step.
@@ -33,6 +47,7 @@ Export remuxes a stored download to MP4.
 - Settings > Downloads > Import downloads from folder moves `<youtubeId>.mp4`, `.mkv` or `.webm` files, such as ones fetched with yt-dlp, into the app. It registers them as downloads and fetches their metadata from the source.
 - The app estimates the size and progress of an HLS download from the video's duration, and the size on the download card updates during the download.
 - Fixed the "Video file missing after download" failure. The startup cleanup deleted files that a running download was still writing.
+- Fixed HLS downloads that failed on playlists whose dates have no time zone, which Twitch sends for uploaded videos.
 - Removing an unfinished download deletes its partial files.
 
 ### Feed filters

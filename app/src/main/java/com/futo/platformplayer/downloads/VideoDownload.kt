@@ -103,6 +103,13 @@ class VideoDownload {
     @Contextual
     @Transient
     var plugin: IPlatformClient? = null;
+    /**
+     * Details the caller already has, used by the first prepare in place of fetching them again.
+     * Only for videos whose sources need nothing from their plugin to download.
+     */
+    @Contextual
+    @Transient
+    var fetchedDetails: IPlatformVideoDetails? = null;
     var video: SerializedPlatformVideo? = null;
     var videoDetails: SerializedPlatformVideoDetails? = null;
 
@@ -321,7 +328,9 @@ class VideoDownload {
 
         //Fetch full video object and determine source
         if(video != null && videoDetails == null) {
-            val original = if (plugin != null) plugin!!.getContentDetails(video!!.url) else StatePlatform.instance.getContentDetails(video!!.url)?.await();
+            val fetched = fetchedDetails;
+            fetchedDetails = null;
+            val original = fetched ?: (if (plugin != null) plugin!!.getContentDetails(video!!.url) else StatePlatform.instance.getContentDetails(video!!.url)?.await());
             if(original !is IPlatformVideoDetails)
                 throw IllegalStateException("Original content is not media?");
 
@@ -811,6 +820,15 @@ class VideoDownload {
             ?: throw IllegalStateException("Variant playlist content is empty")
 
         val variantPlaylist = HLS.parseVariantPlaylist(vpContent, hlsUrl)
+        // A playlist that is still growing, or that came in short, must not pass for the whole video
+        val playlistEnded = variantPlaylist.segments.any { it is HLS.EndListSegment }
+        val playlistSeconds = variantPlaylist.segments.filterIsInstance<HLS.MediaSegment>().sumOf { it.duration }
+        val videoSeconds = videoDetails?.duration ?: 0
+        Logger.i(TAG, "HLS playlist for '$name': ${playlistSeconds.toLong()}s of ${videoSeconds}s, type ${variantPlaylist.playlistType}, ended $playlistEnded")
+        if (!playlistEnded)
+            throw IllegalStateException("The HLS playlist has no end yet, the video is still live or the playlist came in cut off")
+        if (videoSeconds > 60 && playlistSeconds < videoSeconds * 0.5)
+            throw IllegalStateException("The HLS playlist only covers ${playlistSeconds.toLong()}s of the ${videoSeconds}s video")
         val hlsDec = variantPlaylist.decryptionInfo
         val useDecryption = hlsDec != null && !hlsDec.method.equals("NONE", ignoreCase = true)
         var keyBytes: ByteArray? = null
