@@ -182,6 +182,22 @@ class PartialFileStore private constructor(val dataFile: File) {
         }
     }
 
+    /**
+     * The stored parts of the file as pairs of start and end, each a fraction of its length. Null
+     * while the length is not known.
+     */
+    fun presentFractions(): FloatArray? = synchronized(lock) {
+        if (_complete) return floatArrayOf(0f, 1f)
+        if (_totalLength <= 0) return null
+        val result = FloatArray(runs.size * 2)
+        var i = 0
+        for ((start, end) in runs) {
+            result[i++] = start.toFloat() / _totalLength
+            result[i++] = end.toFloat() / _totalLength
+        }
+        result
+    }
+
     /** The tags of the ranges written so far, in no particular order. */
     fun tags(): List<String> = synchronized(lock) { ArrayList(tags) }
 

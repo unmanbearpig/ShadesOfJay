@@ -67,6 +67,30 @@ class HlsSegmentStore private constructor(val dataFile: File) {
 
     fun hasSegment(index: Int): Boolean = synchronized(lock) { offsets[index] >= 0 }
 
+    /** The stored parts of the stream as pairs of start and end, each a fraction of its duration. */
+    fun presentFractions(): FloatArray = synchronized(lock) {
+        val total = totalDuration
+        if (total <= 0) return FloatArray(0)
+        val result = ArrayList<Float>()
+        var time = 0.0
+        var runStart = -1.0
+        for (i in 0 until segmentCount) {
+            val present = offsets[i] >= 0
+            if (present && runStart < 0) runStart = time
+            if (!present && runStart >= 0) {
+                result.add((runStart / total).toFloat())
+                result.add((time / total).toFloat())
+                runStart = -1.0
+            }
+            time += _layout.durations[i]
+        }
+        if (runStart >= 0) {
+            result.add((runStart / total).toFloat())
+            result.add(1f)
+        }
+        result.toFloatArray()
+    }
+
     //Writing
 
     /** Call around a download run. Readers only wait for missing segments while a run is active. */

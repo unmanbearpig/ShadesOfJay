@@ -29,6 +29,8 @@ import com.futo.platformplayer.downloads.ExportType
 import com.futo.platformplayer.downloads.PlaylistDownloadDescriptor
 import com.futo.platformplayer.downloads.PlaylistExportSync
 import com.futo.platformplayer.downloads.PlaylistExportDescriptor
+import com.futo.platformplayer.downloads.HlsSegmentStore
+import com.futo.platformplayer.downloads.PartialFileStore
 import com.futo.platformplayer.downloads.VideoDownload
 import com.futo.platformplayer.downloads.VideoExport
 import com.futo.platformplayer.downloads.VideoLocal
@@ -133,6 +135,17 @@ class StateDownloads {
             Logger.e(TAG, "Failed to open the partial download of ${video.name}", ex);
             null;
         }
+    }
+
+    /**
+     * Which parts of the downloaded file at [path] are there, as pairs of start and end that are
+     * fractions of the video. For a file in byte ranges that goes by bytes, which is close to time.
+     */
+    fun getStoredRanges(path: String): FloatArray? {
+        val file = File(path);
+        HlsSegmentStore.open(file)?.let { return it.presentFractions() };
+        PartialFileStore.open(file)?.let { return it.presentFractions() };
+        return if(file.isFile) floatArrayOf(0f, 1f) else null;
     }
 
     //Automatic downloads

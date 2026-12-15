@@ -171,6 +171,7 @@ import com.futo.platformplayer.views.pills.RoundButtonGroup
 import com.futo.platformplayer.views.platform.PlatformIndicator
 import com.futo.platformplayer.views.segments.CommentsList
 import com.futo.platformplayer.views.subscriptions.SubscribeButton
+import com.futo.platformplayer.views.video.DownloadTimeBar
 import com.futo.platformplayer.views.video.FutoVideoPlayer
 import com.futo.platformplayer.views.video.FutoVideoPlayerBase
 import com.futo.platformplayer.views.videometa.UpNextView
@@ -632,6 +633,7 @@ class VideoDetailView : ConstraintLayout {
                 setLastPositionMilliseconds(position, true);
             }
             updatePlaybackTracking(position);
+            updateDownloadedRanges();
         };
 
         _player.onVideoClicked.subscribe {
@@ -1966,6 +1968,24 @@ class VideoDetailView : ConstraintLayout {
      * play. When the download does not get there, the video plays online and the download is
      * dropped so the video is not fetched twice.
      */
+    private var _lastDownloadedRangesUpdate = 0L;
+    /** Marks on the time bars which parts of a video that plays from a download are stored. */
+    private fun updateDownloadedRanges(force: Boolean = false) {
+        val now = System.currentTimeMillis();
+        if (!force && now - _lastDownloadedRangesUpdate < 1000)
+            return;
+        _lastDownloadedRangesUpdate = now;
+        val ranges = try {
+            val local = videoLocal;
+            val path = local?.videoSource?.firstOrNull()?.filePath ?: local?.audioSource?.firstOrNull()?.filePath;
+            if (path != null && !_isCasting) StateDownloads.instance.getStoredRanges(path) else null;
+        } catch (ex: Throwable) {
+            null;
+        }
+        (_timeBar as? DownloadTimeBar)?.setDownloadedRanges(ranges);
+        _player.setDownloadedRanges(ranges);
+    }
+
     private fun loadWhenAutoDownloadPlays(videoDetail: IPlatformVideoDetails, resumePositionMs: Long) {
         setLoading(true);
         _autoDownloadJob = fragment.lifecycleScope.launch(Dispatchers.Main) {

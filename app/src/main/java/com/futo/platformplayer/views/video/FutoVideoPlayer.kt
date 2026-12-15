@@ -166,6 +166,12 @@ class FutoVideoPlayer : FutoVideoPlayerBase {
     val onChapterChanged = Event2<IChapter?, Boolean>();
 
     val onVideoClicked = Event0();
+    /** Marks the downloaded parts of the video on the time bars, see [DownloadTimeBar]. */
+    fun setDownloadedRanges(ranges: FloatArray?) {
+        (_time_bar as? DownloadTimeBar)?.setDownloadedRanges(ranges);
+        (_time_bar_fullscreen as? DownloadTimeBar)?.setDownloadedRanges(ranges);
+    }
+
     val onTimeBarChanged = Event2<Long, Long>();
 
     val onChapterClicked = Event1<IChapter>();
