@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>ShadesOfJay</title>
+  <defs>
+    <clipPath id="body">
+      <path d="M96 512C96 404 150 332 214 300L334 300C382 340 402 420 402 512Z"/>
+    </clipPath>
+    <clipPath id="tile">
+      <rect width="512" height="512" rx="104"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="512" height="512" fill="#15151a"/>
+    <circle cx="256" cy="236" r="214" fill="#30323a"/>
+
+    <!-- mask ribbons -->
+    <path d="M156 190C116 172 86 196 44 166" fill="none" stroke="#08080a" stroke-width="13" stroke-linecap="round"/>
+    <path d="M156 200C118 212 92 240 52 250" fill="none" stroke="#08080a" stroke-width="13" stroke-linecap="round"/>
+
+    <!-- crest -->
+    <path d="M176 150C156 102 124 70 90 38C152 46 220 70 268 106Z" fill="#5c6169"/>
+    <path d="M196 132C184 100 164 76 140 54C186 64 232 82 266 108Z" fill="#8b9199"/>
+
+    <!-- body -->
+    <path d="M96 512C96 404 150 332 214 300L334 300C382 340 402 420 402 512Z" fill="#6f757e"/>
+    <g clip-path="url(#body)">
+      <path d="M262 512C262 436 296 372 338 330L420 330L420 512Z" fill="#d3d6db"/>
+      <g transform="rotate(-24 170 440)">
+        <rect x="60" y="372" width="170" height="22" rx="11" fill="#e6e8eb"/>
+        <rect x="60" y="402" width="170" height="22" rx="11" fill="#b9bec5"/>
+        <rect x="60" y="432" width="170" height="22" rx="11" fill="#8b9199"/>
+        <rect x="60" y="462" width="170" height="22" rx="11" fill="#4a4e56"/>
+        <rect x="60" y="492" width="170" height="22" rx="11" fill="#24262b"/>
+      </g>
+    </g>
+
+    <!-- cuff held in the beak, drawn under it -->
+    <circle cx="436" cy="262" r="27" fill="none" stroke="#cfd3d8" stroke-width="9"/>
+
+    <!-- head -->
+    <circle cx="256" cy="210" r="108" fill="#8b9199"/>
+    <ellipse cx="282" cy="264" rx="62" ry="46" fill="#e1e4e8"/>
+
+    <!-- beak -->
+    <path d="M350 178L452 224L354 230Z" fill="#33363d"/>
+    <path d="M354 230L452 224L350 258Z" fill="#1c1d22"/>
+
+    <!-- rest of the handcuffs -->
+    <rect x="424" y="281" width="24" height="16" rx="4" fill="#aeb3ba"/>
+    <g fill="none" stroke="#aeb3ba" stroke-width="5">
+      <ellipse cx="438" cy="306" rx="6" ry="9"/>
+      <ellipse cx="442" cy="322" rx="6" ry="9"/>
+      <ellipse cx="446" cy="338" rx="6" ry="9"/>
+    </g>
+    <rect x="436" y="345" width="24" height="16" rx="4" fill="#aeb3ba"/>
+    <circle cx="450" cy="386" r="27" fill="none" stroke="#cfd3d8" stroke-width="9"/>
+
+    <!-- domino mask -->
+    <path d="M150 192C190 146 302 136 362 176L364 234C314 238 284 266 238 266C196 266 162 242 150 192Z" fill="#08080a"/>
+    <path d="M160 190C198 154 298 146 354 180" fill="none" stroke="#3d4048" stroke-width="3" stroke-linecap="round"/>
+    <!-- eye -->
+    <path d="M256 206C276 180 318 180 338 204C316 222 278 224 256 206Z" fill="#f4f4f4"/>
+    <circle cx="302" cy="204" r="13" fill="#08080a"/>
+    <circle cx="307" cy="199" r="4" fill="#ffffff"/>
+    <path d="M256 206C276 180 318 180 338 204C314 189 280 189 256 206Z" fill="#08080a" stroke="#08080a" stroke-width="5" stroke-linejoin="round"/>
+    <g fill="none" stroke="#f4f4f4" stroke-width="4" stroke-linecap="round">
+      <path d="M254 204L238 194"/>
+      <path d="M260 196L248 182"/>
+      <path d="M270 190L262 175"/>
+    </g>
+
+    <!-- collar -->
+    <path d="M170 310C222 336 300 336 350 304L360 338C302 374 214 374 160 344Z" fill="#08080a"/>
+    <g fill="#d9dce0">
+      <circle cx="188" cy="335" r="7"/>
+      <circle cx="222" cy="345" r="7"/>
+      <circle cx="258" cy="349" r="7"/>
+      <circle cx="330" cy="333" r="7"/>
+    </g>
+    <circle cx="296" cy="372" r="19" fill="none" stroke="#d9dce0" stroke-width="7"/>
+    <rect x="287" y="340" width="18" height="16" rx="4" fill="#d9dce0"/>
+  </g>
+</svg>

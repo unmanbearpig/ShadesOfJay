@@ -1,3 +1,5 @@
+<p align="center"><img src="images/shadesofjay.svg" width="180" alt="ShadesOfJay logo: a jay in a domino mask and a studded collar, holding handcuffs in its beak"></p>
+
 # ShadesOfJay
 
 ShadesOfJay is a modified version of [Grayjay](https://grayjay.app), FUTO's Android app that plays videos from YouTube, Twitch and other sites through source plugins. This is an unofficial personal fork. FUTO did not write or review the changes listed here. The code stays under FUTO's [Source First License 1.1](./LICENSE.md).
