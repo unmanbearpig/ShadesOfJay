@@ -6,6 +6,8 @@ ShadesOfJay is a modified version of [Grayjay](https://grayjay.app), FUTO's Andr
 
 The fork is based on Grayjay master from 2026-12-11. Upstream's README follows [below](#platformplayer).
 
+The [project page](https://unmb.pw/shadesofjay/) has a one-minute video of the main features. Its source is in [`site/`](./site).
+
 ## Play a video while it downloads
 
 Start a download, open the Downloads tab and tap the video under Downloading. It plays from the part that is already on the device. Opening the same video from a feed or from search does the same.
