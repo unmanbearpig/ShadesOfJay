@@ -37,6 +37,7 @@ import com.futo.platformplayer.views.items.PlaylistDownloadItem
 import com.futo.platformplayer.views.others.ProgressBar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.OffsetDateTime
 
 class DownloadsFragment : MainFragment() {
@@ -144,6 +145,27 @@ class DownloadsFragment : MainFragment() {
 
             _listDownloadSearch.addTextChangedListener {
                 updateContentFilters();
+            }
+            findViewById<TextView>(R.id.downloads_delete_played).setOnClickListener {
+                val played = StateDownloads.instance.getPlayedDownloads();
+                if(played.isEmpty()) {
+                    UIDialogs.toast(context, "None of the downloaded videos is played to the end");
+                    return@setOnClickListener;
+                }
+                val bytes = played.sumOf { video -> video.videoSource.sumOf { it.fileSize } + video.audioSource.sumOf { it.fileSize } };
+                val what = if(played.size == 1) "1 played video" else "${played.size} played videos";
+                UIDialogs.showConfirmationDialog(context, "Delete $what (${bytes.toHumanBytesSize()})?", {
+                    StateApp.instance.scopeOrNull?.launch(Dispatchers.IO) {
+                        val deleted = try { StateDownloads.instance.deletePlayedDownloads() } catch(ex: Throwable) {
+                            Logger.e("DownloadsFragment", "Failed to delete played downloads", ex);
+                            0;
+                        };
+                        withContext(Dispatchers.Main) {
+                            UIDialogs.toast(context, "Deleted $deleted");
+                            reloadUI();
+                        }
+                    }
+                });
             }
             val spinnerSortBy: Spinner = findViewById(R.id.spinner_sortby);
             spinnerSortBy.adapter = ArrayAdapter(context, R.layout.spinner_item_simple, resources.getStringArray(R.array.downloads_sortby_array)).also {

@@ -1353,6 +1353,7 @@
     <string name="auto_download_on_play">Download videos you watch</string>
     <string name="auto_download_on_play_description">On Wi-Fi, a video you open downloads and plays from the download. Watched ones are deleted again. Covers HLS sources such as Twitch.</string>
     <string name="auto_download_keep">Keep</string>
+    <string name="delete_played_downloads">Delete played</string>
     <string name="import_downloads">Import downloads from folder</string>
     <string name="import_downloads_description">Turns video files named by YouTube id (e.g. dQw4w9WgXcQ.mp4) into downloads; files are moved into the app</string>
     <string name="no_enabled_sources">No enabled sources</string>

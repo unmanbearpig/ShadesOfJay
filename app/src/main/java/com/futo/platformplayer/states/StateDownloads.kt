@@ -422,6 +422,30 @@ class StateDownloads {
             return getFreeBytes() >= bytes;
         }
     }
+    /**
+     * The downloaded videos that were played to the end, going by the watch history and by what
+     * an automatic download noted. The video open in the player is left out, and so are videos of
+     * downloaded playlists, which their playlist would only download again.
+     */
+    fun getPlayedDownloads(): List<VideoLocal> {
+        val open = _watchedVideoId;
+        return _downloaded.getItems().filter { local ->
+            if(open != null && local.id.equals(open))
+                return@filter false;
+            if(local.groupType == VideoDownload.GROUP_PLAYLIST || local.groupType == VideoDownload.GROUP_WATCHLATER)
+                return@filter false;
+            val position = maxOf(StateHistory.instance.getHistoryPosition(local.url), local.auto?.watchedSeconds ?: 0);
+            AutoDownloadPolicy.isWatched(position, local.duration);
+        };
+    }
+    fun deletePlayedDownloads(): Int {
+        val played = getPlayedDownloads();
+        for(local in played) {
+            Logger.i(TAG, "Deleting played download [${local.name}]");
+            deleteCachedVideo(local.id);
+        }
+        return played.size;
+    }
     fun updateCachedVideo(vid: VideoLocal) {
         Logger.i("StateDownloads", "Updating local video ${vid.name}");
         _downloaded.save(vid);
