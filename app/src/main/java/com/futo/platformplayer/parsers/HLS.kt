@@ -15,6 +15,9 @@ import com.futo.platformplayer.toYesNo
 import com.futo.platformplayer.yesNoToBoolean
 import java.io.ByteArrayInputStream
 import java.net.URI
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeParseException
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import kotlin.text.ifEmpty
@@ -142,6 +145,23 @@ class HLS {
             return attributes
         }
 
+        /**
+         * Parses an EXT-X-PROGRAM-DATE-TIME value. Some playlists leave out the time zone, such a
+         * value is read as UTC. Null when the value is no date at all.
+         */
+        fun parseProgramDateTime(value: String): ZonedDateTime? {
+            val text = value.trim()
+            try {
+                return ZonedDateTime.parse(text, DateTimeFormatter.ISO_DATE_TIME)
+            } catch (_: DateTimeParseException) {
+            }
+            return try {
+                LocalDateTime.parse(text, DateTimeFormatter.ISO_LOCAL_DATE_TIME).atZone(ZoneOffset.UTC)
+            } catch (_: DateTimeParseException) {
+                null
+            }
+        }
+
         fun parseVariantPlaylist(content: String, sourceUrl: String): VariantPlaylist {
             val baseUrl = URI(sourceUrl).resolve("./").toString()
             val lines = content.lines()
@@ -184,10 +204,7 @@ class HLS {
                     }
 
                     line.startsWith("#EXT-X-PROGRAM-DATE-TIME:") -> {
-                        programDateTime = ZonedDateTime.parse(
-                            line.substringAfter(":"),
-                            DateTimeFormatter.ISO_DATE_TIME
-                        )
+                        programDateTime = parseProgramDateTime(line.substringAfter(":"))
                     }
 
                     line.startsWith("#EXT-X-PLAYLIST-TYPE:") -> {
