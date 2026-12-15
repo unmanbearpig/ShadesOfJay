@@ -6,10 +6,10 @@
 15|18|Supported videos save as you watch.
 18|21.7|Timestamps in the description become chapter markers.
 21.7|24|They also work offline.
-24|27.3|Enter a keyword to filter video titles.
+24|27.3|Filter titles using a pattern.
 27.3|32|Review the matching titles, then save the filter across your subscriptions.
 32|35.5|To block a channel, select Block Creator.
-35.5|38|This also removes it from recommendations.
+35.5|38|Recommendations exclude this channel.
 38|41|Select Delete Played to review the file size.
 41|45|Confirm to delete watched videos. Unfinished videos stay.
 45|48|Shades of Jay for Android.

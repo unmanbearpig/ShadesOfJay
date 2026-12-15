@@ -3,11 +3,12 @@ set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 cd "$(dirname "$0")/.."
 mkdir -p "$HOME/codex-tmp" "$HOME/Downloads"
+export VIDEO_IDS="FKKO0O7DjZA afylS3kSqco hyhANozV9Nw eABgskE9Mg0"
 if [[ -z ${DEMO_WORK:-} ]]; then
     work=$(mktemp -d "$HOME/codex-tmp/jay.XXXXXXXX")
     trap 'rm -rf "$work"' EXIT
-    for id in 1464822759023-fed622ff2c3b 1470770841072-f978cf4d019e 1441974231531-c6227db76b6e 1470252649378-9c29740c9fa8; do
-        curl -fsSL "https://images.unsplash.com/photo-$id?w=1200&q=90" -o "$work/$id.jpg"
+    for id in $VIDEO_IDS; do
+        curl -fsSL "https://i.ytimg.com/vi/$id/hqdefault.jpg" -o "$work/$id.jpg"
     done
     root=$PWD
     (
@@ -23,4 +24,4 @@ fi
 export JAY_FONT=app/src/main/res/font/inter_regular.ttf DEMO_WORK="$work"
 python promo/underscore.py "$work/music.wav"
 ffmpeg -loglevel error -y -i "$work/speech.wav" -i "$work/music.wav" -filter_complex '[0:a]highpass=f=75,acompressor=threshold=0.12:ratio=3:attack=8:release=120:makeup=2.2,aresample=48000,pan=stereo|c0=c0|c1=c0[vo];[1:a]volume=0.24[bed];[vo][bed]amix=inputs=2:normalize=0:duration=shortest,loudnorm=I=-15:TP=-2:LRA=6' -ar 48000 "$work/mix.wav"
-python promo/demo.py | ffmpeg -loglevel error -f rawvideo -pix_fmt bgr0 -s 1080x1920 -r 30 -i - -i "$work/mix.wav" -c:v libx264 -threads 6 -preset veryfast -crf 15 -pix_fmt yuv420p -c:a aac -b:a 256k -movflags +faststart -y "${1:-$HOME/Downloads/ShadesOfJay-Overview.mp4}"
+python promo/demo.py | ffmpeg -loglevel error -f rawvideo -pix_fmt bgr0 -s 1080x1920 -r 30 -i - -i "$work/mix.wav" -c:v libx264 -threads 6 -preset veryfast -crf 15 -pix_fmt yuv420p -c:a aac -b:a 256k -movflags +faststart -y "${1:-$HOME/Downloads/ShadesOfJay-English-RU.mp4}"

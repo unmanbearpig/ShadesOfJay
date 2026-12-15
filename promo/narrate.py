@@ -21,14 +21,42 @@ lines = [
         for line in Path(__file__).with_name("guide-lines.txt").read_text().splitlines()
     )
 ]
+
+
+def accented_english(script):
+    # Approximate Russian-accented English in the synthesizer's IPA inventory.
+    phones = voice.tokenizer.phonemize(script, lang="en-us")
+    for source, target in [
+        ("ɚɹ", "ər"),
+        ("ɚ", "ər"),
+        ("ɹ", "r"),
+        ("ɾ", "t"),
+        ("ɜː", "ɛr"),
+        ("oʊ", "ɔ"),
+        ("æ", "ɛ"),
+        ("ʌ", "a"),
+        ("ɑː", "ɑ"),
+        ("ɔː", "ɔ"),
+        ("ᵻ", "ɪ"),
+        ("w", "v"),
+        ("ðə", "də"),
+        ("ð", "z"),
+        ("tʃ", "ʧ"),
+        ("ː", ""),
+    ]:
+        phones = phones.replace(source, target)
+    return phones
+
+
 for start, end, script in lines:
-    samples, rate = voice.create(script, voice="bm_george", speed=1.04, lang="en-gb")
+    script = accented_english(script)
+    samples, rate = voice.create(script, voice="am_onyx", speed=1.04, is_phonemes=True)
     assert rate == 24000
     n = int((end - start - 0.18) * rate)
     print(start, round(len(samples) / rate, 2), round(len(samples) / n, 2), flush=True)
     if len(samples) > n:
         samples, _ = voice.create(
-            script, voice="bm_george", speed=1.04 * len(samples) / n, lang="en-gb"
+            script, voice="am_onyx", speed=1.04 * len(samples) / n, is_phonemes=True
         )
     if len(samples) > n:
         samples = np.interp(

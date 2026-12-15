@@ -71,26 +71,32 @@ def photo(key):
         return cairo.ImageSurface.create_from_png(data)
 
 
-photos = [
-    photo(k)
-    for k in [
-        "1464822759023-fed622ff2c3b",
-        "1470770841072-f978cf4d019e",
-        "1441974231531-c6227db76b6e",
-        "1470252649378-9c29740c9fa8",
-    ]
+# YouTube thumbnails stay still, while the controls illustrate playback.
+photos = [photo(k) for k in os.environ["VIDEO_IDS"].split()]
+titles = [
+    "Astra 6.3 Blew Us Away",
+    "Night Sky News • November 2026",
+    "Realtime voice models | Voxtral",
+    "How Nations Fumble the Military Tech Race",
 ]
+channels = ["Nerd Snipe", "Dr. Becky", "Julia Turc", "Perun"]
+durations = [4541, 1569, 1597, 3339]
 
 
-def poster(x, y, w, h, j, t=0):
+def poster(x, y, w, h, j):
     move(x, y)
     box(0, 0, w, h, 9, K, clip=True)
-    zoom = 1.03 + 0.014 * t
-    c.translate(w * 0.5, h * 0.5)
-    c.scale(zoom * w / 1152, zoom * h / 648)
-    c.set_source_surface(photos[j], -576, -324)
+    c.scale(w / 1152, h / 648)
+    c.set_source_surface(photos[j], 0, 0)
     c.paint()
     c.restore()
+
+
+def stamp(seconds):
+    minutes, seconds = divmod(int(seconds), 60)
+    return (
+        f"{minutes // 60}:{minutes % 60:02}" if minutes >= 60 else str(minutes)
+    ) + f":{seconds:02}"
 
 
 def row(y, j, title, sub, watch=None, menu=False):
@@ -108,7 +114,7 @@ def row(y, j, title, sub, watch=None, menu=False):
 def download(t, auto=False):
     start("Downloads")
     ui("Downloading", 52, 335, 24, W, 300, True)
-    row(414, 0, "Alpine Landscapes", "Field Journal")
+    row(414, 0, titles[0], channels[0])
     ui("Auto" if auto else "1080p", 54, 495, 18, A, 110, True)
     ui("Keep" if auto else "Cancel", 405, 495, 19, A, 76, True)
     progress(0.08 if not auto else 0.12 + 0.09 * t, 549)
@@ -122,30 +128,45 @@ def progress(p, y):
     box(137, y - 5, 344 * p, 10, 5, A)
 
 
-def player(t, late=False, auto=False):
+def player(t, video=0):
     start("")
-    poster(38, 232, 464, 261, int(late), t)
-    if late:
-        box(56, 249, 127, 32, 8, K)
-        ui("Lake basin", 69, 265, 18, W, 104, True)
-    pos = 48 + max(0, t - 8.85) if late else max(0, t - 2.1)
-    ui(f"0:{int(pos):02} / 1:00", 54, 520, 19, W, 222, True)
+    poster(38, 232, 464, 261, video)
+    jumped = video == 1 and t > 8.25
+    pos = max(0, t - 2.1)
+    if video == 1:
+        pos = 1127 + max(0, t - 8.85) if jumped else 61 + t - 6
+    if video == 2:
+        pos = 210 + t - 4.14
+    if jumped or video == 2:
+        box(48, 245, 237, 32, 8, K)
+        ui(
+            "Panspermia discovery" if jumped else "Speech-to-Text",
+            59,
+            261,
+            18,
+            W,
+            212,
+            True,
+        )
+    length = durations[video]
+    ui(f"{stamp(pos)} / {stamp(length)}", 54, 520, 19, W, 222, True)
     for x in [446, 456]:
         box(x, 510, 6, 20, 1, W)
     box(54, 550, 432, 9, 4, "#505056")
-    received = 0.08 + max(0, t - 2.1) * 0.032
-    box(54, 550, 432 * received, 9, 4, W)
-    if late:
-        box(399, 550, 86 * clamp((t - 8.26) / 3.4), 9, 4, W)
-    x = 54 + 432 * pos / 60
-    box(54, 550, (345 if late else 0) + 1, 9, 0, "#393943")
-    box(54, 550, 432 * min(pos / 60, received), 9, 4, R)
-    if late and x > 400:
-        box(399, 550, x - 399, 9, 3, R)
+    received = (
+        1 if video == 2 else 0.08 + max(0, t - 2.1) * (0.12 if video == 3 else 0.032)
+    )
+    x = 54 + 432 * pos / length
+    if jumped:
+        box(54, 550, 310, 9, 4, "#393943")
+        box(364, 550, 110 * clamp((t - 8.26) / 3.4), 9, 4, W)
+    else:
+        box(54, 550, 432 * received, 9, 4, W)
+    box(54, 550, 432 * min(pos / length, received), 9, 4, R)
     dot(x, 554, 10, R)
-    ui("Alpine Landscapes", 53, 604, 26, W, 428, True)
-    ui("Field Journal", 54, 657, 19, G, 208)
-    ui("Auto" if auto else "1080p", 410, 658, 18, A, 72, True)
+    ui(titles[video], 53, 604, 25, W, 428, True)
+    ui(channels[video], 54, 657, 19, G, 208)
+    ui("Offline" if video == 2 else "1080p", 395, 658, 18, A, 86, True)
 
 
 def first(t):
@@ -169,13 +190,13 @@ def first(t):
             "White sections are saved on this device"
             if t < 7.7
             else (
-                "Select 0:48 on the timeline"
+                "Select 18:47 on the timeline"
                 if t < 8.9
                 else "The selected section downloads first"
             ),
         )
-        player(t, t > 8.25)
-        tap(399, 554, t - 8.2)
+        player(t, 1)
+        tap(364, 554, t - 8.2)
         if 8.25 < t < 8.85:
             box(38, 232, 464, 261, 9, K)
             c.arc(270, 363, 28, t * 9, t * 9 + 4)
@@ -183,7 +204,7 @@ def first(t):
             c.set_line_width(5)
             c.stroke()
         if t > 8.87:
-            line([(398, 583), (398, 574), (484, 574), (484, 583)], H, 3)
+            line([(364, 583), (364, 574), (484, 574), (484, 583)], H, 3)
 
 
 def automatic(t):
@@ -208,12 +229,12 @@ def automatic(t):
         tap(454, 364, t - 1.4)
     elif t < 4.2:
         start("Home")
-        poster(48, 310, 444, 249, 0)
-        ui("Alpine Landscapes", 52, 607, 26, W, 417, True)
-        ui("Field Journal", 52, 651, 20, G)
+        poster(48, 310, 444, 249, 3)
+        ui(titles[3], 52, 607, 26, W, 417, True)
+        ui(channels[3], 52, 651, 20, G)
         tap(270, 441, t - 3.99)
     else:
-        player(2.1 + t - 4.2, False, True)
+        player(2.1 + t - 4.2, 3)
         box(38, 578, 464, 130, 12, F)
         ui("Downloading", 53, 609, 21, W, 289, True)
         chip(390, 611, 92, "Auto")
@@ -234,37 +255,32 @@ def chapters(t):
     )
     start("Description" if t < 2.4 else "Chapters")
     if t < 4.14:
-        ui("Alpine Landscapes", 52, 336, 23, W, 417, True)
+        ui(titles[2], 52, 336, 23, W, 417, True)
         for j, (stamp, title) in enumerate(
             [
-                ("0:00", "Mountain ranges"),
-                ("0:21", "First light"),
-                ("0:48", "Lake basin"),
+                ("0:00", "Intro"),
+                ("1:03", "Modular vs end-to-end speech models"),
+                ("3:30", "Speech-to-Text"),
             ]
         ):
             y = 411 + 98 * j
             if t < 2.4:
                 ui(stamp, 55, y, 24, A, 95, True)
-                ui(title, 147, y, 23)
+                ui(title, 147, y, 22, W, 330)
             else:
-                poster(52, y - 38, 130, 74, [0, 3, 1][j])
+                poster(52, y - 38, 130, 74, 2)
                 ui(title, 202, y - 14, 21, W, 261, True)
                 ui(stamp, 202, y + 18, 19, A)
         tap(276, 608, t - 3.98)
     else:
-        player(t + 4.75, True)
-        box(54, 550, 432, 9, 4, W)
-        box(54, 550, 345 + (t - 4) * 7, 9, 4, R)
-        dot(399 + (t - 4) * 7, 554, 10, R)
-        box(352, 629, 137, 61, 4, F)
-        ui("Offline", 398, 659, 18, A, 86, True)
+        player(t, 2)
 
 
 def filters(t):
     headline(
         4,
         "Filter video titles",
-        "Enter a keyword to hide matching titles"
+        "Hide titles matching either term"
         if t < 3
         else (
             "Review the matches before saving"
@@ -272,23 +288,33 @@ def filters(t):
             else "Two matching videos hidden"
         ),
     )
-    titles = ["Weekly report", "Forest ecology", "Market report"]
+    preview = [titles[0], titles[1], titles[2]]
     if t < 5.95:
         start("Add filter" if t < 4.72 else "Global feed filters")
         ui("All subscriptions", 53, 310, 19, G)
         if t < 4.72:
             chip(52, 365, 193, "Hide matching")
             chip(254, 365, 230, "Show only matching", False)
-            typed = "report"[: int(clamp((t - 0.92) / 1.45) * 6)]
+            typed = "astra|voxtral" if t > 2.3 else "astra" if t > 0.93 else ""
             ui(typed + "|", 56, 426, 26, W, 381, True)
             line([(52, 449), (479, 449)], A, 2)
-            ui(f"Matches {2 if typed else 0} of 3", 52, 478, 18, A, 350, True)
-            for j, title in enumerate(titles):
+            ui(
+                f"Matches {int(t > 0.93) + int(t > 2.3)} of 3",
+                52,
+                478,
+                18,
+                A,
+                350,
+                True,
+            )
+            for j, title in enumerate(preview):
                 y = 518 + 39 * j
-                hidden = typed and typed in title.lower()
+                hidden = typed and any(
+                    word in title.lower() for word in typed.split("|")
+                )
                 ui(title, 53, y, 20, G if hidden else W, 274)
                 if hidden:
-                    line([(53, y), (53 + [134, 0, 131][j], y)], H, 2)
+                    line([(53, y), (53 + [218, 0, 274][j], y)], H, 2)
                 ui(
                     "Hidden" if hidden else "Shown",
                     390,
@@ -299,7 +325,7 @@ def filters(t):
                     True,
                 )
         else:
-            ui("HIDE    report", 54, 380, 22, W, 331, True)
+            ui("HIDE    astra|voxtral", 54, 380, 22, W, 331, True)
             ui("hides 2", 392, 380, 18, H)
             ui("+ Add filter", 54, 458, 21, A)
             ui("Showing 1 of 3 · 2 hidden", 54, 548, 21, W, 415, True)
@@ -308,7 +334,7 @@ def filters(t):
         tap(414, 660, t - (4.56 if t < 4.72 else 5.8))
     else:
         start("Subscriptions")
-        row(382, 2, titles[1], "Natural History")
+        row(382, 1, titles[1], channels[1])
         ui("Feed filters saved", 172, 644, 20, A, 306, True)
 
 
@@ -341,14 +367,14 @@ def clean(t, block):
     start("Home" if block else "Downloads")
     if not block:
         chip(307, 266, 181, "Delete played", False)
-    for j, title in enumerate(["First Light", "Forest ecology", "Alpine Landscapes"]):
-        if active or j == 1:
+    for j, title in enumerate([titles[3], titles[2], titles[0]]):
+        if active or j == 1 or (block and j == 2):
             row(
-                369 + (j if active else 0) * 119,
+                369 + (j if active else j - 1) * 119,
                 [3, 2, 0][j],
                 title,
                 (
-                    ["Field Journal", "Natural History", "Field Journal"]
+                    [channels[3], channels[2], channels[0]]
                     if block
                     else ["700 MB", "310 MB", "500 MB"]
                 )[j],
@@ -360,7 +386,7 @@ def clean(t, block):
             tap(477, 369, t - 1.5)
         elif active:
             box(38, 429, 464, 280, 18, "#303035")
-            ui("First Light", 61, 469, 25, W, 375, True)
+            ui(titles[3], 61, 469, 25, W, 375, True)
             ui("Add to playlist", 61, 539, 22)
             ui("Block Creator", 61, 610, 23, W, 305, True)
             ui("Hide everywhere except their channel page", 61, 650, 18, G, 417)
@@ -372,7 +398,7 @@ def clean(t, block):
             c.set_line_width(4)
             c.stroke()
         else:
-            ui("Field Journal blocked", 270, 624, 22, A, 403, True, True)
+            ui("Perun blocked", 270, 624, 22, A, 403, True, True)
     elif t < 1.96:
         tap(411, 268, t - 1.8)
     elif active:
