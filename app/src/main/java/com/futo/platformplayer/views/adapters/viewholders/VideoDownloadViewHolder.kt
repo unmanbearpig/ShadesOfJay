@@ -2,6 +2,7 @@ package com.futo.platformplayer.views.adapters.viewholders
 
 import android.annotation.SuppressLint
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -33,6 +34,7 @@ class VideoDownloadViewHolder(_viewGroup: ViewGroup) : AnyAdapter.AnyViewHolder<
     private val _videoDelete: LinearLayout = _view.findViewById(R.id.downloaded_video_delete);
     private val _videoExport: LinearLayout = _view.findViewById(R.id.button_export);
     private val _videoSize: TextView = _view.findViewById(R.id.downloaded_video_size);
+    private val _videoKeep: TextView = _view.findViewById(R.id.downloaded_video_keep);
 
     val onClick = Event1<VideoLocal>();
 
@@ -49,6 +51,10 @@ class VideoDownloadViewHolder(_viewGroup: ViewGroup) : AnyAdapter.AnyViewHolder<
         _videoAddToQueue.setOnClickListener {
             val v = _video ?: return@setOnClickListener;
             StatePlayer.instance.addToQueue(v);
+        }
+        _videoKeep.setOnClickListener {
+            val v = _video ?: return@setOnClickListener;
+            StateDownloads.instance.keepAutoDownload(v.id);
         }
         _videoExport.setOnClickListener {
             val v = _video ?: return@setOnClickListener;
@@ -79,7 +85,12 @@ class VideoDownloadViewHolder(_viewGroup: ViewGroup) : AnyAdapter.AnyViewHolder<
         _videoAuthor.text = value.author.name;
         _videoSize.text = (value.videoSource.sumOf { it.fileSize } + value.audioSource.sumOf { it.fileSize }).toHumanBytesSize(false);
 
+        // An automatic download is deleted again after watching, unless the user keeps it
+        _videoKeep.visibility = if(value.auto != null) View.VISIBLE else View.GONE;
+
         val tokens = arrayListOf<String>();
+        if(value.auto != null)
+            tokens.add("Auto");
         if(value.videoSource.isNotEmpty()) {
             tokens.add(value.videoSource.maxBy { it.width * it.height }.let { "${it.width}x${it.height} (${it.container})" });
         }

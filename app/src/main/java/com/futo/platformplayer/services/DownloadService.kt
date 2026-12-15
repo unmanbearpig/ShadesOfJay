@@ -37,6 +37,10 @@ import okhttp3.OkHttpClient
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
+import com.futo.platformplayer.downloads.AutoDownloadPolicy
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import java.util.Collections
 import java.net.SocketException
 import java.time.Duration
 import java.time.OffsetDateTime
@@ -58,6 +62,11 @@ class DownloadService : Service() {
     private lateinit var _client: ManagedHttpClient
 
     private var _started = false;
+
+    /** Downloads that failed in this session, left alone until something asks for them again */
+    private val _ignore: MutableSet<VideoDownload> = Collections.synchronizedSet(HashSet());
+    /** Signals the queue loop that a download ended or that there is something new to pick */
+    private val _wake = Channel<Unit>(Channel.CONFLATED);
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Logger.i(TAG, "onStartCommand");
@@ -187,69 +196,97 @@ class DownloadService : Service() {
         return null;
     }
 
+    /**
+     * Runs the queue one download at a time. The download of the video that is open in the player
+     * does not wait for its turn, it runs next to the one in progress.
+     */
     private suspend fun doDownloading() {
         Logger.i(TAG, "doDownloading - Starting Downloads");
-        val ignore = mutableListOf<VideoDownload>();
-        var currentVideo: VideoDownload? = StateDownloads.instance.getDownloading().firstOrNull();
-        while (currentVideo != null)
-        {
-            try {
-                doDownload(currentVideo);
-            }
-            catch(ex: SocketException) {
-                requeueIfInterrupted(currentVideo, ex);
-                var msg = ex.message;
-                if(ex.message == "Software caused connection abort")
-                    msg = "Downloading disabled on current network";
-
-                Logger.e(TAG, "Failed download [${currentVideo.name}]: ${msg}", ex);
-                currentVideo.error = msg;
-                currentVideo.changeState(VideoDownload.State.ERROR);
-                ignore.add(currentVideo);
-
-                //Give it a sec
-                delay(500);
-            }
-            catch(ex: Throwable) {
-                requeueIfInterrupted(currentVideo, ex);
-                //if(ex is ScriptReloadRequiredException)
-                Logger.e(TAG, "Download failed", ex);
-                if(currentVideo.video == null && currentVideo.videoDetails == null) {
-                    //Corrupt?
-                    Logger.w(TAG, "Video had no video or videodetail, removing download");
-                    StateDownloads.instance.removeDownload(currentVideo);
+        coroutineScope {
+            val running = HashSet<VideoDownload>();
+            while (true) {
+                while (true) {
+                    val next = synchronized(running) {
+                        val pending = StateDownloads.instance.getDownloading().filter { !running.contains(it) && !_ignore.contains(it) };
+                        val pick = pending.firstOrNull { StateDownloads.instance.isWatchedDownload(it) }
+                            ?: (if (running.none { !StateDownloads.instance.isWatchedDownload(it) }) pending.firstOrNull() else null);
+                        if (pick != null)
+                            running.add(pick);
+                        pick;
+                    } ?: break;
+                    launch {
+                        try {
+                            runDownload(next);
+                        }
+                        finally {
+                            synchronized(running) { running.remove(next); };
+                            _wake.trySend(Unit);
+                        }
+                    }
                 }
-                else if(ex is DownloadException && !ex.isRetryable) {
-                    Logger.w(TAG, "Video had exception that should not be retried");
-                    StateDownloads.instance.removeDownload(currentVideo);
-                    StateDownloads.instance.preventPlaylistDownload(currentVideo);
-                }
-                else
-                    Logger.e(TAG, "Failed download [${currentVideo.name}]: ${ex.message}", ex);
-                currentVideo.error = ex.message;
-                currentVideo.changeState(VideoDownload.State.ERROR);
-                ignore.add(currentVideo);
-
-                if(ex !is CancellationException) {
-                    StateAnnouncement.instance.registerAnnouncement(
-                        currentVideo.id.value ?: ("" + currentVideo.id.pluginId),
-                        "Download failed",
-                        "Download for [${currentVideo.name}] failed.\nDownloads are automatically retried.\nReason: ${ex.message}",
-                        AnnouncementType.SESSION,
-                        null,
-                        "download"
-                    );
-                }
-
-                //Give it a sec
-                delay(500);
+                if (synchronized(running) { running.isEmpty() })
+                    break;
+                _wake.receive();
             }
-            StateDownloads.instance.updateDownloading(currentVideo);
-
-            currentVideo = StateDownloads.instance.getDownloading().filter { !ignore.contains(it) }.firstOrNull();
         }
         Logger.i(TAG, "doDownloading - Ending Downloads");
         stopService(this);
+    }
+
+    private suspend fun runDownload(currentVideo: VideoDownload) {
+        try {
+            doDownload(currentVideo);
+        }
+        catch(ex: SocketException) {
+            requeueIfInterrupted(currentVideo, ex);
+            var msg = ex.message;
+            if(ex.message == "Software caused connection abort")
+                msg = "Downloading disabled on current network";
+
+            Logger.e(TAG, "Failed download [${currentVideo.name}]: ${msg}", ex);
+            currentVideo.error = msg;
+            currentVideo.changeState(VideoDownload.State.ERROR);
+            _ignore.add(currentVideo);
+
+            //Give it a sec
+            delay(500);
+        }
+        catch(ex: Throwable) {
+            requeueIfInterrupted(currentVideo, ex);
+            //if(ex is ScriptReloadRequiredException)
+            Logger.e(TAG, "Download failed", ex);
+            if(currentVideo.video == null && currentVideo.videoDetails == null) {
+                //Corrupt?
+                Logger.w(TAG, "Video had no video or videodetail, removing download");
+                StateDownloads.instance.removeDownload(currentVideo);
+            }
+            else if(ex is DownloadException && !ex.isRetryable) {
+                Logger.w(TAG, "Video had exception that should not be retried");
+                StateDownloads.instance.removeDownload(currentVideo);
+                StateDownloads.instance.preventPlaylistDownload(currentVideo);
+            }
+            else
+                Logger.e(TAG, "Failed download [${currentVideo.name}]: ${ex.message}", ex);
+            currentVideo.error = ex.message;
+            currentVideo.changeState(VideoDownload.State.ERROR);
+            _ignore.add(currentVideo);
+
+            // Nobody asked for an automatic download, so its failures stay quiet
+            if(ex !is CancellationException && currentVideo.auto == null) {
+                StateAnnouncement.instance.registerAnnouncement(
+                    currentVideo.id.value ?: ("" + currentVideo.id.pluginId),
+                    "Download failed",
+                    "Download for [${currentVideo.name}] failed.\nDownloads are automatically retried.\nReason: ${ex.message}",
+                    AnnouncementType.SESSION,
+                    null,
+                    "download"
+                );
+            }
+
+            //Give it a sec
+            delay(500);
+        }
+        StateDownloads.instance.updateDownloading(currentVideo);
     }
 
 
@@ -265,8 +302,8 @@ class DownloadService : Service() {
     }
 
     private suspend fun doDownload(download: VideoDownload) {
-        if(!Settings.instance.downloads.shouldDownload())
-            throw IllegalStateException("Downloading disabled on current network");
+        if(!StateDownloads.instance.canDownloadNow(download))
+            throw IllegalStateException(if(download.auto != null) "Automatic downloads wait for Wi-Fi" else "Downloading disabled on current network");
 
         if((download.prepareTime?.getNowDiffMinutes() ?: 99) > 15) {
             Logger.w(TAG, "Video Download [${download.name}] expired, re-preparing");
@@ -301,6 +338,12 @@ class DownloadService : Service() {
         Logger.i(TAG, "Preparing [${download.name}] started");
         if(download.state == VideoDownload.State.PREPARING)
             download.prepare(_client);
+        if(download.auto != null) {
+            // An automatic download has to fit, older automatic downloads make room for it
+            val needed = download.estimatedSize() - download.storedBytes() + AutoDownloadPolicy.RESERVED_BYTES;
+            if(!StateDownloads.instance.makeRoomForAutoDownload(needed, download))
+                throw DownloadException("Not enough free space for the automatic download", false);
+        }
         download.changeState(VideoDownload.State.DOWNLOADING);
         notifyDownload(download);
 
@@ -435,6 +478,17 @@ class DownloadService : Service() {
             val info = ActivityManager.RunningAppProcessInfo()
             ActivityManager.getMyMemoryState(info)
             return info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        }
+
+        /**
+         * Makes the running service look at the queue again. [retry] gets another attempt when it
+         * failed earlier in this session.
+         */
+        fun wake(retry: VideoDownload? = null) {
+            val service = _instance ?: return;
+            if(retry != null)
+                service._ignore.remove(retry);
+            service._wake.trySend(Unit);
         }
 
         @Synchronized

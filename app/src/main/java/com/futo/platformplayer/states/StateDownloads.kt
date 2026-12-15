@@ -37,6 +37,11 @@ import com.futo.platformplayer.models.DiskUsage
 import com.futo.platformplayer.models.Playlist
 import com.futo.platformplayer.models.PlaylistDownloaded
 import com.futo.platformplayer.services.DownloadService
+import com.futo.platformplayer.api.media.models.streams.VideoUnMuxedSourceDescriptor
+import com.futo.platformplayer.api.media.models.streams.sources.IHLSManifestSource
+import com.futo.platformplayer.downloads.AutoDownloadInfo
+import com.futo.platformplayer.downloads.AutoDownloadPolicy
+import kotlinx.coroutines.delay
 import com.futo.platformplayer.share
 import com.futo.platformplayer.stores.FragmentedStorage
 import com.futo.platformplayer.stores.v2.ManagedStore
@@ -116,11 +121,242 @@ class StateDownloads {
             try { it.id.equals(video.id) } catch(_: Throwable) { false }
         } ?: return null;
         return try {
-            download.toPartialLocal(video);
+            // What is missing has to be able to arrive while the video plays
+            if(!download.isStoredCompletely() && !canDownloadNow(download))
+                null;
+            else
+                download.toPartialLocal(video);
         }
         catch(ex: Throwable) {
             Logger.e(TAG, "Failed to open the partial download of ${video.name}", ex);
             null;
+        }
+    }
+
+    //Automatic downloads
+    private val _autoLock = Object();
+    @Volatile
+    private var _watchedVideoId: PlatformID? = null;
+    private var _lastAutoSave = 0L;
+
+    private fun findDownload(id: PlatformID): VideoDownload? {
+        return getDownloading().find {
+            try { it.id.equals(id) } catch(_: Throwable) { false }
+        };
+    }
+    fun getFreeBytes(): Long {
+        synchronized(_downloadsStat) {
+            _downloadsStat.restat(_downloadsDirectory.absolutePath);
+            return _downloadsStat.availableBytes;
+        }
+    }
+    /** Whether the current network lets [download] run. Automatic downloads only run on Wi-Fi and Ethernet. */
+    fun canDownloadNow(download: VideoDownload): Boolean {
+        if(!Settings.instance.downloads.shouldDownload())
+            return false;
+        return download.auto == null || StateApp.instance.isNetworkState(StateApp.NetworkState.WIFI, StateApp.NetworkState.ETHERNET);
+    }
+    /** Whether [download] belongs to the video that is open in the player. */
+    fun isWatchedDownload(download: VideoDownload): Boolean {
+        val watched = _watchedVideoId ?: return false;
+        return try { download.id.equals(watched) } catch(_: Throwable) { false };
+    }
+
+    /**
+     * Tells which video is open in the player, null when the player closed. The download of that
+     * video runs ahead of the queue, and leaving a video is when automatic downloads get deleted.
+     */
+    fun setWatchedVideo(id: PlatformID?) {
+        val previous = _watchedVideoId;
+        _watchedVideoId = id;
+        if(id != null) {
+            touchAutoDownload(id, null);
+            val download = findDownload(id);
+            if(download != null && canDownloadNow(download)) {
+                if(download.state == VideoDownload.State.ERROR)
+                    download.changeState(VideoDownload.State.QUEUED);
+                StateApp.withContext { DownloadService.getOrCreateService(it); };
+                DownloadService.wake(download);
+            }
+        }
+        if(previous != null && (id == null || !previous.equals(id))) {
+            StateApp.instance.scopeOrNull?.launch(Dispatchers.IO) {
+                try {
+                    saveAutoDownload(previous);
+                    cleanupAutoDownloads();
+                }
+                catch(ex: Throwable) {
+                    Logger.e(TAG, "Failed to clean up automatic downloads", ex);
+                }
+            }
+        }
+    }
+
+    /**
+     * Starts downloading [video] by itself when the setting asks for it, the device is on Wi-Fi
+     * or Ethernet, and the download plays while it runs. Returns whether a download was started.
+     */
+    fun startAutoDownload(video: IPlatformVideoDetails): Boolean {
+        try {
+            if(!Settings.instance.downloads.autoDownloadOnPlay)
+                return false;
+            if(video is VideoLocal || video.isLive || !canPlayWhileDownloading(video))
+                return false;
+            if(!Settings.instance.downloads.shouldDownload() || !StateApp.instance.isNetworkState(StateApp.NetworkState.WIFI, StateApp.NetworkState.ETHERNET))
+                return false;
+            if(isDownloaded(video.id) || findDownload(video.id) != null)
+                return false;
+
+            var pixels = Settings.instance.playback.getCurrentPreferredQualityPixelCount();
+            if(pixels <= 0)
+                pixels = Settings.instance.downloads.getDefaultVideoQualityPixels();
+            if(pixels <= 0)
+                pixels = 1920 * 1080;
+
+            val now = System.currentTimeMillis();
+            val download = VideoDownload(video, pixels.toLong(), null);
+            download.auto = AutoDownloadInfo(now, now, 0);
+            _downloading.save(download);
+            Logger.i(TAG, "Automatic download of [${video.name}] started");
+
+            StateApp.withContext { DownloadService.getOrCreateService(it); };
+            DownloadService.wake(download);
+            onDownloadsChanged.emit();
+            return true;
+        }
+        catch(ex: Throwable) {
+            Logger.e(TAG, "Failed to start the automatic download of ${video.name}", ex);
+            return false;
+        }
+    }
+    /** Downloads of these videos are stored as HLS segments, which play before they are complete. */
+    private fun canPlayWhileDownloading(video: IPlatformVideoDetails): Boolean {
+        val descriptor = video.video;
+        if(descriptor is VideoUnMuxedSourceDescriptor)
+            return false;
+        return descriptor.videoSources.isNotEmpty() && descriptor.videoSources.all { it is IHLSManifestSource };
+    }
+
+    /**
+     * Waits until the download of [video] has something to play. Null when it did not get that
+     * far in [timeoutMs] or failed.
+     */
+    suspend fun awaitPartialVideo(video: IPlatformVideoDetails, timeoutMs: Long): VideoLocal? {
+        val deadline = System.currentTimeMillis() + timeoutMs;
+        while(System.currentTimeMillis() < deadline) {
+            val download = findDownload(video.id) ?: return getCachedVideo(video.id);
+            if(download.state == VideoDownload.State.ERROR)
+                return null;
+            val partial = try { download.toPartialLocal(video) } catch(_: Throwable) { null };
+            if(partial != null)
+                return partial;
+            delay(150);
+        }
+        return null;
+    }
+    /** Removes the unfinished automatic download of the video [id], if there is one. */
+    fun cancelAutoDownload(id: PlatformID) {
+        val download = findDownload(id) ?: return;
+        if(download.auto != null)
+            removeDownload(download);
+    }
+
+    /** Notes that the video [id] is open or playing, at [positionSeconds] when given. */
+    fun touchAutoDownload(id: PlatformID, positionSeconds: Long?) {
+        val download = findDownload(id);
+        val local = getCachedVideo(id);
+        val info = download?.auto ?: local?.auto ?: return;
+        val now = System.currentTimeMillis();
+        info.lastTouched = now;
+        if(positionSeconds != null && positionSeconds > info.watchedSeconds)
+            info.watchedSeconds = positionSeconds;
+        if(now - _lastAutoSave > 60_000) {
+            _lastAutoSave = now;
+            saveAutoDownload(id);
+        }
+    }
+    private fun saveAutoDownload(id: PlatformID) {
+        findDownload(id)?.let { if(it.auto != null) updateDownloading(it); };
+        getCachedVideo(id)?.let { if(it.auto != null) _downloaded.save(it); };
+    }
+    /** Turns the automatic download of the video [id] into one that stays. */
+    fun keepAutoDownload(id: PlatformID): Boolean {
+        var kept = false;
+        findDownload(id)?.let {
+            if(it.auto != null) {
+                it.auto = null;
+                updateDownloading(it);
+                kept = true;
+            }
+        };
+        getCachedVideo(id)?.let {
+            if(it.auto != null) {
+                it.auto = null;
+                _downloaded.save(it);
+                kept = true;
+            }
+        };
+        if(kept) {
+            onDownloadsChanged.emit();
+            onDownloadedChanged.emit();
+        }
+        return kept;
+    }
+
+    private class AutoDownloadEntry(val name: String, val info: AutoDownloadInfo, val durationSeconds: Long, val bytes: Long, val delete: () -> Unit);
+    /** Automatic downloads that are not open in the player, the one touched longest ago first. */
+    private fun getAutoDownloads(exclude: VideoDownload? = null): List<AutoDownloadEntry> {
+        val watched = _watchedVideoId;
+        val entries = ArrayList<AutoDownloadEntry>();
+        for(local in _downloaded.getItems()) {
+            val info = local.auto ?: continue;
+            if(watched != null && local.id.equals(watched))
+                continue;
+            val bytes = local.videoSource.sumOf { File(it.filePath).length() } + local.audioSource.sumOf { File(it.filePath).length() };
+            entries.add(AutoDownloadEntry(local.name, info, local.duration, bytes) { deleteCachedVideo(local.id); });
+        }
+        for(download in getDownloading()) {
+            val info = download.auto ?: continue;
+            if(download == exclude || isWatchedDownload(download))
+                continue;
+            entries.add(AutoDownloadEntry(download.name, info, download.videoEither.duration, download.storedBytes()) { removeDownload(download); });
+        }
+        return entries.sortedBy { it.info.lastTouched };
+    }
+    /** Deletes the automatic downloads whose time has come, see [AutoDownloadPolicy]. */
+    fun cleanupAutoDownloads(): Int {
+        synchronized(_autoLock) {
+            val now = System.currentTimeMillis();
+            var deleted = 0;
+            for(entry in getAutoDownloads()) {
+                if(!AutoDownloadPolicy.shouldDelete(entry.info, entry.durationSeconds, getFreeBytes(), now))
+                    continue;
+                Logger.i(TAG, "Deleting automatic download [${entry.name}], watched ${entry.info.watchedSeconds}s of ${entry.durationSeconds}s");
+                entry.delete();
+                deleted++;
+            }
+            return deleted;
+        }
+    }
+    /**
+     * Frees [bytes] for a new automatic download by deleting other automatic downloads, the one
+     * touched longest ago first. Deletes nothing when all of them together would not be enough.
+     */
+    fun makeRoomForAutoDownload(bytes: Long, exclude: VideoDownload?): Boolean {
+        synchronized(_autoLock) {
+            val free = getFreeBytes();
+            if(free >= bytes)
+                return true;
+            val entries = getAutoDownloads(exclude);
+            if(free + entries.sumOf { it.bytes } < bytes)
+                return false;
+            for(entry in entries) {
+                Logger.i(TAG, "Deleting automatic download [${entry.name}] to make room");
+                entry.delete();
+                if(getFreeBytes() >= bytes)
+                    return true;
+            }
+            return getFreeBytes() >= bytes;
         }
     }
     fun updateCachedVideo(vid: VideoLocal) {
@@ -424,6 +660,10 @@ class StateDownloads {
             videoState.name;
 
         try {
+            if(videoState.auto == null && keepAutoDownload(videoState.id)) {
+                UIDialogs.toast("Keeping the automatic download of [${shortName}]");
+                return;
+            }
             validateDownload(videoState);
             _downloading.save(videoState);
 

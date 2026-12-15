@@ -36,6 +36,9 @@ class VideoLocal: IPlatformVideoDetails, IStoreItem {
     var groupType: String? = null;
     var groupID: String? = null;
 
+    /** Set when the app downloaded this by itself, such a download is deleted again after watching */
+    var auto: AutoDownloadInfo? = null;
+
     var videoSource: ArrayList<LocalVideoSource> = arrayListOf();
     var audioSource: ArrayList<LocalAudioSource> = arrayListOf();
     var subtitlesSources: ArrayList<LocalSubtitleSource> = arrayListOf();

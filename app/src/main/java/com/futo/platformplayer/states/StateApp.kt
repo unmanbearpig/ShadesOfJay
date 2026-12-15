@@ -564,6 +564,12 @@ class StateApp {
 
         Logger.i(TAG, "MainApp Starting: Cleaning up unused downloads");
         StateDownloads.instance.cleanupDownloads();
+        try {
+            StateDownloads.instance.cleanupAutoDownloads();
+        }
+        catch (ex: Throwable) {
+            Logger.e(TAG, "Failed to clean up automatic downloads", ex);
+        }
 
 
         Logger.i(TAG, "MainApp Starting: Initializing [Telemetry]");

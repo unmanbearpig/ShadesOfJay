@@ -208,6 +208,9 @@ class VideoDownload {
     var groupType: String? = null;
     var groupID: String? = null;
 
+    /** Set on a download the app started by itself when its video was opened */
+    var auto: AutoDownloadInfo? = null;
+
     @kotlinx.serialization.Transient
     val onStateChanged = Event1<State>();
     @kotlinx.serialization.Transient
@@ -288,7 +291,7 @@ class VideoDownload {
             targetBitrate!!.toHumanBitrate();
         else null;
 
-        val items = arrayOf(videoInfo, audioInfo).filter { it != null };
+        val items = arrayOf(if(auto != null) "Auto" else null, videoInfo, audioInfo).filter { it != null };
 
         return items.joinToString(" • ");
     }
@@ -678,6 +681,21 @@ class VideoDownload {
      * nothing that plays before the download is complete (only HLS segment stores do). [details]
      * stands in for the video's details while the download has none.
      */
+    /** Whether the files hold the whole video already, true only for downloads stored as HLS segments. */
+    fun isStoredCompletely(): Boolean {
+        val files = listOfNotNull(videoFilePath, audioFilePath).map { File(it) };
+        return files.isNotEmpty() && files.all { HlsSegmentStore.open(it)?.isComplete == true };
+    }
+    /** Bytes this download has on disk so far. */
+    fun storedBytes(): Long {
+        return listOfNotNull(videoFilePath, audioFilePath).sumOf { File(it).length() };
+    }
+    /** Size by bitrate and duration, 0 when the sources do not tell a bitrate. */
+    fun estimatedSize(): Long {
+        val bitrate = (videoSource?.bitrate ?: 0).toLong() + (audioSource?.bitrate ?: 0).toLong();
+        return bitrate * videoEither.duration / 8;
+    }
+
     fun toPartialLocal(details: IPlatformVideoDetails): VideoLocal? {
         val videoFile = videoFilePath?.let { File(it) };
         val audioFile = audioFilePath?.let { File(it) };
@@ -704,6 +722,7 @@ class VideoDownload {
         }
         local.groupID = groupID;
         local.groupType = groupType;
+        local.auto = auto;
         return local;
     }
 
@@ -1933,6 +1952,7 @@ class VideoDownload {
                 newVideo.subtitlesSources.add(localSubtitleSource);
             newVideo.groupID = groupID;
             newVideo.groupType = groupType;
+            newVideo.auto = auto;
             StateDownloads.instance.updateCachedVideo(newVideo);
         }
     }

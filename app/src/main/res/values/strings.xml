@@ -1350,6 +1350,9 @@
     <string name="global_filters_settings_description">Hide videos from every channel in the subscriptions feed by title (regex) or length</string>
     <string name="global_filter_preview_ready">Previewing the {count} most recent cached videos from your subscriptions</string>
     <string name="global_filter_preview_empty">No cached subscription videos to preview yet</string>
+    <string name="auto_download_on_play">Download videos you watch</string>
+    <string name="auto_download_on_play_description">On Wi-Fi, a video you open downloads and plays from the download. These downloads are deleted again after you watched them, sooner when the device is short on space. For now this covers sources that stream HLS, such as Twitch.</string>
+    <string name="auto_download_keep">Keep</string>
     <string name="import_downloads">Import downloads from folder</string>
     <string name="import_downloads_description">Turns video files named by YouTube id (e.g. dQw4w9WgXcQ.mp4) into downloads; files are moved into the app</string>
     <string name="no_enabled_sources">No enabled sources</string>

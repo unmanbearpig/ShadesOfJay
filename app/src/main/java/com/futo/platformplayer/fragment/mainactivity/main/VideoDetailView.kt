@@ -205,6 +205,7 @@ class VideoDetailView : ConstraintLayout {
     var video: IPlatformVideoDetails? = null
         private set;
     private var videoLocal: VideoLocal? = null;
+    private var _autoDownloadJob: Job? = null;
     private val _playbackTracking = PlaybackTracking();
     private var _historyIndex: DBHistory.Index? = null;
 
@@ -1210,6 +1211,8 @@ class VideoDetailView : ConstraintLayout {
     }
     fun onStop() {
         Logger.i(TAG, "onStop");
+        _autoDownloadJob?.cancel();
+        _autoDownloadJob = null;
         _player.clear();
         StatePlayer.instance.closeMediaSession();
         _overlay_quality_selector?.hide();
@@ -1474,6 +1477,11 @@ class VideoDetailView : ConstraintLayout {
 
         val videoLocal: VideoLocal?;
         val video: IPlatformVideoDetails?;
+        var awaitAutoDownload = false;
+        _autoDownloadJob?.cancel();
+        _autoDownloadJob = null;
+        if (videoDetail !is TutorialFragment.TutorialVideo)
+            StateDownloads.instance.setWatchedVideo(videoDetail.id);
 
         if (videoDetail is VideoLocal) {
             videoLocal = videoDetail;
@@ -1498,6 +1506,9 @@ class VideoDetailView : ConstraintLayout {
             videoLocal = StateDownloads.instance.getCachedVideo(videoDetail.id)
                 ?: StateDownloads.instance.getPartialVideo(videoDetail);
             video = videoDetail;
+            // With "Download videos you watch" the video downloads and plays from the download
+            if (videoLocal == null && !_isCasting)
+                awaitAutoDownload = StateDownloads.instance.startAutoDownload(videoDetail);
         }
         this.videoLocal = videoLocal;
         this.video = video;
@@ -1740,7 +1751,10 @@ class VideoDetailView : ConstraintLayout {
 
         val toResume = _videoResumePositionMilliseconds;
         _videoResumePositionMilliseconds = 0;
-        loadCurrentVideo(toResume);
+        if (awaitAutoDownload)
+            loadWhenAutoDownloadPlays(videoDetail, toResume);
+        else
+            loadCurrentVideo(toResume);
         if (!Settings.instance.gestureControls.useSystemVolume) {
             _player.setGestureSoundFactor(1.0f);
         }
@@ -1942,6 +1956,33 @@ class VideoDetailView : ConstraintLayout {
     }
 
     //Source Loads
+    /**
+     * Starts playback of [videoDetail] from its automatic download once that has something to
+     * play. When the download does not get there, the video plays online and the download is
+     * dropped so the video is not fetched twice.
+     */
+    private fun loadWhenAutoDownloadPlays(videoDetail: IPlatformVideoDetails, resumePositionMs: Long) {
+        setLoading(true);
+        _autoDownloadJob = fragment.lifecycleScope.launch(Dispatchers.Main) {
+            val partial = withContext(Dispatchers.IO) {
+                StateDownloads.instance.awaitPartialVideo(videoDetail, AUTO_DOWNLOAD_WAIT_MS);
+            };
+            if (video?.url != videoDetail.url)
+                return@launch;
+            if (partial != null) {
+                Logger.i(TAG, "Playing [${videoDetail.name}] from its automatic download");
+                videoLocal = partial;
+                updateQualitySourcesOverlay(videoDetail, partial);
+            }
+            else {
+                Logger.i(TAG, "Automatic download of [${videoDetail.name}] has nothing to play, playing online");
+                withContext(Dispatchers.IO) { StateDownloads.instance.cancelAutoDownload(videoDetail.id); };
+            }
+            setLoading(false);
+            loadCurrentVideo(resumePositionMs);
+        };
+    }
+
     private fun loadCurrentVideo(resumePositionMs: Long = 0, playWhenReady: Boolean = true, forceLocal: Boolean = false) {
         _didStop = false;
 
@@ -3358,6 +3399,7 @@ class VideoDetailView : ConstraintLayout {
         if (updateHistory && (_lastPositionSaveTime == -1L || currentTime - _lastPositionSaveTime > 5000)) {
             if (v !is TutorialFragment.TutorialVideo) {
                 fragment.lifecycleScope.launch(Dispatchers.IO) {
+                    StateDownloads.instance.touchAutoDownload(v.id, positionMilliseconds / 1000);
                     val history = getHistoryIndex(v) ?: return@launch;
                     StateHistory.instance.updateHistoryPosition(v, history, true, (positionMilliseconds.toFloat() / 1000.0f).toLong(), null, true, StatePlayer.instance.playlistId);
                 }
@@ -3706,6 +3748,8 @@ class VideoDetailView : ConstraintLayout {
 
     companion object {
         private const val CAST_MAX_RELOADS = 3;
+        /** How long a video waits for its automatic download to have something to play */
+        private const val AUTO_DOWNLOAD_WAIT_MS = 8000L;
         const val TAG_ADD = "add";
         const val TAG_BACKGROUND = "background";
         const val TAG_DOWNLOAD = "download";

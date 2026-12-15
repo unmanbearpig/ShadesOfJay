@@ -696,6 +696,10 @@ class Settings : FragmentedStorageFileJson() {
             }
         }
 
+        @FormField(R.string.auto_download_on_play, FieldForm.TOGGLE, R.string.auto_download_on_play_description, 1)
+        @Serializable(with = FlexibleBooleanSerializer::class)
+        var autoDownloadOnPlay: Boolean = false;
+
         @FormField(R.string.default_video_quality, FieldForm.DROPDOWN, -1, 2)
         @DropdownFieldOptionsId(R.array.preferred_video_download)
         var preferredVideoQuality: Int = 4;

@@ -33,6 +33,7 @@ import com.futo.platformplayer.constructs.Event1
 import com.futo.platformplayer.logging.Logger
 import com.futo.platformplayer.models.PlatformVideoWithTime
 import com.futo.platformplayer.models.UrlVideoWithTime
+import com.futo.platformplayer.states.StateDownloads
 import com.futo.platformplayer.states.StatePlayer
 import com.futo.platformplayer.views.containers.SingleViewTouchableMotionLayout
 import kotlinx.coroutines.CoroutineScope
@@ -331,6 +332,7 @@ class VideoDetailFragment() : MainFragment() {
         _isOpening = false;
         state = State.CLOSED;
         _viewDetail?.onStop();
+        StateDownloads.instance.setWatchedVideo(null);
         close();
 
         StatePlayer.instance.clearQueue();
