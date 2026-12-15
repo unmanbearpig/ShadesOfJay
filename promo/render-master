@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Run from the repository. Inputs are the named raw Android recordings.
+set -euo pipefail
+export PYTHONDONTWRITEBYTECODE=1
+cd "$(dirname "$0")/.."
+root=$PWD
+mkdir -p "$HOME/codex-tmp" "$HOME/Downloads"
+target="${1:-$HOME/Downloads/ShadesOfJay-Master.mp4}"
+if [[ -z ${MASTER_WORK:-} ]]; then
+    work=$(mktemp -d "$HOME/codex-tmp/jay-master.XXXXXXXX")
+    trap 'rm -rf "$work"' EXIT
+    cd "$work"
+    uv venv --python 3.12 env
+    uv pip install --python env/bin/python av numpy opencv-python-headless scipy pillow espeakng-loader
+    env/bin/python "$root/promo/prepare.py"
+    env/bin/python "$root/promo/score.py"
+else
+    cd "$MASTER_WORK"
+fi
+env/bin/python "$root/promo/master.py" | ffmpeg -v error -y -f rawvideo -pix_fmt bgr24 -s 1080x1920 -r 30 -i - -i mix.wav -vf "scale=out_color_matrix=bt709,format=yuv420p" -color_primaries bt709 -colorspace bt709 -color_trc bt709 -af "loudnorm=I=-15:TP=-1.8:LRA=6" -ar 48000 -c:a aac -b:a 256k -c:v libx264 -preset veryfast -threads 6 -crf 14 -movflags +faststart "$target"

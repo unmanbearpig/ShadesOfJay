@@ -44,5 +44,6 @@ lines = [
     "Сэлэ́кт дилит плэйд. Чэк зэ файл сайз.",
     "Конфёрм. Зи а́зэр ви́деоз римэйн.",
 ]
-for i, s in enumerate(lines):
-    speak(s, f"v{i}.wav")
+if __name__ == "__main__":
+    for i, s in enumerate(lines):
+        speak(s, f"v{i}.wav")
