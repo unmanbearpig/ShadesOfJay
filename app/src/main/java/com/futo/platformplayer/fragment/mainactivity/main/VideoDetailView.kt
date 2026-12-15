@@ -61,6 +61,7 @@ import com.futo.platformplayer.api.media.exceptions.NoPlatformClientException
 import com.futo.platformplayer.api.media.models.PlatformAuthorLink
 import com.futo.platformplayer.api.media.models.PlatformAuthorMembershipLink
 import com.futo.platformplayer.api.media.models.chapters.ChapterType
+import com.futo.platformplayer.api.media.models.chapters.DescriptionChapters
 import com.futo.platformplayer.api.media.models.chapters.IChapter
 import com.futo.platformplayer.api.media.models.comments.PolycentricPlatformComment
 import com.futo.platformplayer.api.media.models.contents.IPlatformContent
@@ -944,6 +945,25 @@ class VideoDetailView : ConstraintLayout {
         _cast.stopAllGestures();
     }
 
+    /**
+     * The chapters of the source, or when it names none, the ones the description lists as time
+     * stamps, with the source's skip segments cut out of them.
+     */
+    private fun withDescriptionChapters(video: IPlatformVideoDetails, fromSource: List<IChapter>?): List<IChapter>? {
+        if(video.isLive || fromSource?.any { it.type == ChapterType.NORMAL } == true)
+            return fromSource;
+        val fromDescription = try {
+            DescriptionChapters.parse(video.description, video.duration);
+        } catch(ex: Throwable) {
+            Logger.e(TAG, "Failed to read chapters from the description", ex);
+            listOf();
+        }
+        if(fromDescription.isEmpty())
+            return fromSource;
+        Logger.i(TAG, "Using ${fromDescription.size} chapters from the description");
+        return DescriptionChapters.withSkips(fromDescription, fromSource ?: listOf());
+    }
+
     private fun clearChapters() {
         _chapters = null
         _player.setChapters(null)
@@ -1537,15 +1557,16 @@ class VideoDetailView : ConstraintLayout {
             fragment.lifecycleScope.launch(Dispatchers.IO) {
                 try {
                     //TODO: Implement video.getContentChapters()
-                    val chapters = null ?: StatePlatform.instance.getContentChapters(video.url);
+                    val chapters = withDescriptionChapters(video, null ?: StatePlatform.instance.getContentChapters(video.url));
                     _player.setChapters(chapters);
                     _cast.setChapters(chapters);
                     _chapters = _player.getChapters();
                 } catch (ex: Throwable) {
                     Logger.e(TAG, "Failed to get chapters", ex);
-                    _player.setChapters(null);
-                    _cast.setChapters(null);
-                    _chapters = null;
+                    val chapters = withDescriptionChapters(video, null);
+                    _player.setChapters(chapters);
+                    _cast.setChapters(chapters);
+                    _chapters = chapters?.let { _player.getChapters() };
 
                     /*withContext(Dispatchers.Main) {
                         UIDialogs.toast(context, "Failed to get chapters\n" + ex.message);
@@ -1588,6 +1609,16 @@ class VideoDetailView : ConstraintLayout {
         }
         else {
             fragment.lifecycleScope.launch(Dispatchers.IO) {
+                //A downloaded video has no source to ask, its description may list chapters
+                val chapters = withDescriptionChapters(video, null);
+                if(chapters != null) {
+                    _player.setChapters(chapters);
+                    _cast.setChapters(chapters);
+                    _chapters = _player.getChapters();
+                    withContext(Dispatchers.Main) {
+                        updateMoreButtons();
+                    }
+                }
                 try {
                     if (!StateApp.instance.privateMode) {
                         val tracker = PlaybackTracking.getTracker(video);

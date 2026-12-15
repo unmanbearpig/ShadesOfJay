@@ -56,6 +56,12 @@ Export remuxes a stored HLS download to MP4.
 - Removing an unfinished download deletes its partial files.
 - Delete played in the Downloads tab deletes every downloaded video you watched to the end, after it shows how many and how large they are. A video counts as watched to the end when the watch history has it in the last tenth or the last 30 seconds. The video open in the player and videos of downloaded playlists stay.
 
+### Chapters
+
+- When a source gives no chapters for a video, the app reads them from a list of time stamps in the description, such as `03:40 News`. They show as the chapter name in the player and in the Chapters list. This also gives chapters to downloaded videos, which upstream plays without any.
+- The app takes a list that starts at 0:00, or one with three or more lines that each begin with a time stamp.
+- Long titles in the Chapters list wrap. Upstream cuts them off under the time.
+
 ### Feed filters
 
 - Per-channel filters. Subscription Settings > Feed filters takes regex rules on video titles, either "Hide matching" or "Show only matching", and a minimum and maximum length. The editor previews the rules against the channel's videos. A channel page with filters gets a Filtered/All toggle that shows how many videos the filters hide.
