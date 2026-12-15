@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PYTHONDONTWRITEBYTECODE=1
+cd "$(dirname "$0")/.."
+mkdir -p "$HOME/codex-tmp" "$HOME/Downloads"
+work=$(mktemp -d "$HOME/codex-tmp/jay.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+curl -fsSL https://raw.githubusercontent.com/google/fonts/main/ofl/anton/Anton-Regular.ttf -o "$work/Anton-Regular.ttf"
+export JAY_FONT="$work/Anton-Regular.ttf"
+curl -fsSL https://raw.githubusercontent.com/google/fonts/main/ofl/unifrakturcook/UnifrakturCook-Bold.ttf -o "$work/gothic.ttf"
+export GOTH_FONT="$work/gothic.ttf"
+python promo/organ.py "$work/mix.wav"
+python promo/quack.py | ffmpeg -loglevel error -f rawvideo -pix_fmt bgr0 -s 1080x1920 -r 30 -i - -i "$work/mix.wav" -c:v libx264 -threads 8 -crf 16 -pix_fmt yuv420p -af volume=-5dB -c:a aac -b:a 256k -movflags +faststart -y "${1:-$HOME/Downloads/ShadesOfJay-Quack.mp4}"
