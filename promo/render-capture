@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source_dir=${1:-$HOME/Downloads/ShadesOfJay-Captures}
+target=${2:-$HOME/Downloads/ShadesOfJay-Android.mp4}
+mkdir -p "$HOME/codex-tmp"
+work=$(mktemp -d "$HOME/codex-tmp/recorded.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+root=$PWD
+(cd "$work"; uv run --with espeakng-loader python "$root/promo/robot.py")
+python promo/underscore.py "$work/music.wav"
+python promo/capture_edit.py "$source_dir" "$work" sound
+python promo/capture_edit.py "$source_dir" "$work" | ffmpeg -v error -y -f rawvideo -pix_fmt rgb24 -s 1080x1920 -r 30 -i - -i "$work/mixed.wav" -af "loudnorm=I=-15:TP=-2:LRA=6" -ar 48000 -c:a aac -b:a 192k -c:v libx264 -crf 16 -preset veryfast -threads 5 -pix_fmt yuv420p -movflags +faststart "$target"
