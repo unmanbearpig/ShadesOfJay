@@ -225,23 +225,23 @@ SCENES = [
     dict(kind="feature", start=3.6, end=13.6, n=1,
          title=["Plays while", "it downloads"],
          body="Open a video on Wi-Fi. The app downloads it and plays from the download.",
-         segments=[("s1_sintel.mp4", 5.0, 35.0, 3.0)], bar_y=600, speed_tag="3× speed", pan=[(0, 0)]),
+         segments=[("s1_astra.mp4", 17.0, 47.0, 3.0)], bar_y=747, speed_tag="3× speed", pan=[(0, 0)]),
     dict(kind="feature", start=13.6, end=22.6, n=2,
          title=["Seek anywhere"],
          body="Jump ahead of the download. It moves to that spot and playback goes on.",
-         segments=[("s2_bbb.mp4", 15.4, 20.4, 1.0), ("s2_bbb.mp4", 20.4, 32.2, 3.0)], bar_y=747, pan=[(0, 0)],
+         segments=[("s2_becky.mp4", 9.0, 14.0, 1.0), ("s2_becky.mp4", 14.0, 26.0, 3.0)], bar_y=747, pan=[(0, 0)],
          speed_tag_from=5.0, speed_tag="3× speed"),
     dict(kind="feature", start=22.6, end=29.6, n=3,
          title=["Then it plays", "offline"],
          body="When the download ends, the player keeps reading the same file. Playback goes on without a gap.",
-         segments=[("s1_sintel.mp4", 43.6, 50.6, 1.0)], bar_y=600, pan=[(0, 0)],
-         boxes=[dict(src=(905, 38, 130, 62), label="AIRPLANE MODE", label_side="left", from_local=3.6)]),
+         segments=[("s1_astra.mp4", 45.5, 52.5, 1.0)], bar_y=747, pan=[(0, 0)],
+         boxes=[dict(src=(905, 38, 130, 62), label="AIRPLANE MODE", label_side="left", from_local=1.9)]),
     dict(kind="feature", start=29.6, end=39.2, n=4,
          title=["Chapters from", "the description"],
          body="A list of time stamps becomes chapters, for downloaded videos too.",
-         segments=[("s4_chapters.mp4", 38.75, 42.35, 1.0), ("s4_chapters.mp4", 53.2, 59.2, 1.0)],
+         segments=[("s4_chapters.mp4", 10.9, 14.5, 1.0), ("s4_chapters.mp4", 19.4, 25.4, 1.0)],
          pan=[(0, 0), (0.5, 0), (1.7, 780), (3.6, 780), (3.6001, 140)],
-         boxes=[dict(src=(24, 1498, 470, 482), label="TIME STAMPS", from_local=2.0, to_local=3.5)]),
+         boxes=[dict(src=(24, 1712, 780, 512), label="TIME STAMPS", label_side="right", from_local=2.0, to_local=3.5)]),
     dict(kind="feature", start=39.2, end=46.4, n=5,
          title=["Delete played"],
          body="One tap removes every download you watched to the end.",
@@ -335,8 +335,8 @@ def main():
                                          ("github.com/unmanbearpig/ShadesOfJay", F_LINK, SECONDARY)],
                                         COL_X, 250 + hh + 50, spacing=[0, 18])
             fine = ["Unofficial fork of Grayjay by FUTO. Not affiliated with FUTO.",
-                    "On screen: films and videos by the Blender Foundation and Blender Studio.",
-                    "Sintel and Big Buck Bunny are CC BY 3.0."]
+                    "On screen: videos by Nerd Snipe, Dr. Becky, Perun and Julia Turc on YouTube.",
+                    "They belong to their creators."]
             s["fine"], _ = text_layer([(t, F_MONO_S, MUTED) for t in fine], COL_X, 860, spacing=[0, 10, 10])
 
     encoder = None
@@ -427,6 +427,8 @@ def main():
                 label, _ = text_layer([(b["label"], F_MONO_S, WHITE)], 0, 0)
                 if b.get("label_side") == "left":
                     label.x, label.y = int(bx) - label.w - 6, int(by) + int(h * K) // 2 - label.h // 2
+                elif b.get("label_side") == "right":
+                    label.x, label.y = int(bx + w * K) + 10, int(by) + int(h * K) // 2 - label.h // 2
                 else:
                     label.x, label.y = int(bx) - 8, int(by) - label.h - 2
                 backing = Layer(Image.new("RGBA", (label.w, label.h), (0, 0, 0, 255)), label.x, label.y)

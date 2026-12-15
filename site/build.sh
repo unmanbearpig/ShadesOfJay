@@ -19,9 +19,9 @@ shot() {
   ffmpeg -v error -y -ss "$3" -i "video/footage/$2" -frames:v 1 \
     -vf "crop=1080:1620:0:$4,scale=540:810:flags=lanczos" -c:v libwebp -quality 82 "dist/shot-$1.webp"
 }
-shot play      s1_sintel.mp4   20.0 0
-shot seek      s2_bbb.mp4      25.0 0
-shot chapters  s4_chapters.mp4 55.5 140
+shot play      s1_astra.mp4    30.0 0
+shot seek      s2_becky.mp4    20.0 0
+shot chapters  s4_chapters.mp4 21.0 140
 shot downloads s5_delete.mp4   1.5  130
 
 ls -la "$here/dist"
