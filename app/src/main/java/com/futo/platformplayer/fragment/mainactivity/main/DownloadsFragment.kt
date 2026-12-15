@@ -203,8 +203,18 @@ class DownloadsFragment : MainFragment() {
                 _listActiveDownloadsMeta.text = "(${activeDownloads.size} videos)";
 
                 _listActiveDownloads.removeAllViews();
-                for(view in activeDownloads.take(4).map { ActiveDownloadItem(context, it, _frag.lifecycleScope) })
+                for(view in activeDownloads.take(4).map { ActiveDownloadItem(context, it, _frag.lifecycleScope) }) {
+                    view.onClick.subscribe { download ->
+                        // Plays what the download has stored so far, the rest follows as it arrives
+                        val partial = try { download.videoDetails?.let { download.toPartialLocal(it) } } catch(_: Throwable) { null };
+                        StatePlayer.instance.clearQueue();
+                        if(partial != null)
+                            _frag.navigate<VideoDetailFragment>(partial).maximizeVideoDetail();
+                        else
+                            _frag.navigate<VideoDetailFragment>(download.video ?: download.videoEither).maximizeVideoDetail();
+                    }
                     _listActiveDownloads.addView(view);
+                }
             }
 
             if(playlists.isEmpty() && watchLaterDownload == null)

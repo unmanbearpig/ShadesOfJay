@@ -8,6 +8,7 @@ import android.widget.TextView
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.resource.bitmap.DownsampleStrategy
 import com.futo.platformplayer.*
+import com.futo.platformplayer.constructs.Event1
 import com.futo.platformplayer.downloads.VideoDownload
 import com.futo.platformplayer.images.GlideHelper.Companion.crossfade
 import com.futo.platformplayer.logging.Logger
@@ -37,6 +38,8 @@ class ActiveDownloadItem: LinearLayout {
 
     private val _scope: CoroutineScope;
 
+    val onClick = Event1<VideoDownload>();
+
     constructor(context: Context, download: VideoDownload, lifetimeScope: CoroutineScope): super(context) {
         inflate(context, R.layout.list_download, this)
         _scope = lifetimeScope;
@@ -59,6 +62,9 @@ class ActiveDownloadItem: LinearLayout {
         _videoDuration.text = download.videoEither.duration.toHumanTime(false);
         _videoAuthor.text = download.videoEither.author.name;
 
+        findViewById<android.view.View>(R.id.root).setOnClickListener {
+            onClick.emit(_download);
+        }
         _videoState.setOnClickListener {
             UIDialogs.appToast(_videoState.text.toString(), false);
         }
