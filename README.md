@@ -4,7 +4,7 @@
 
 ShadesOfJay is a modified version of [Grayjay](https://grayjay.app), FUTO's Android app that plays videos from YouTube, Twitch and other sites through source plugins. This is an unofficial personal fork. FUTO did not write or review the changes listed here. The code stays under FUTO's [Source First License 1.1](./LICENSE.md).
 
-The fork is based on Grayjay master from 2026-11-28. Upstream's README follows [below](#platformplayer).
+The fork is based on Grayjay master from 2026-12-11. Upstream's README follows [below](#platformplayer).
 
 ## Play a video while it downloads
 
