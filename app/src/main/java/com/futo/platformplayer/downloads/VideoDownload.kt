@@ -574,7 +574,7 @@ class VideoDownload {
                             // HLS segments are concatenated into an MP4 file during download,
                             // so override the container for local playback/casting
                             videoOverrideContainer = "video/mp4";
-                            downloadHlsSource(context, "Video", client, videoModifier, videoSource!!.getVideoUrl(), File(downloadDir, videoFileName!!), progressCallback)
+                            downloadHlsSource("Video", client, videoModifier, videoSource!!.getVideoUrl(), File(downloadDir, videoFileName!!), progressCallback)
                         }
                         else -> downloadFileSource("Video", client, videoModifier, videoSource!!.getVideoUrl(), File(downloadDir, videoFileName!!), progressCallback)
                     }
@@ -631,7 +631,7 @@ class VideoDownload {
                             // HLS segments are concatenated into an MP4 file during download,
                             // so override the container for local playback/casting
                             audioOverrideContainer = "audio/mp4";
-                            downloadHlsSource(context, "Audio", client, audioModifier, audioSource!!.getAudioUrl(), File(downloadDir, audioFileName!!), progressCallback)
+                            downloadHlsSource("Audio", client, audioModifier, audioSource!!.getAudioUrl(), File(downloadDir, audioFileName!!), progressCallback)
                         }
                         else -> downloadFileSource("Audio", client, audioModifier, audioSource!!.getAudioUrl(), File(downloadDir, audioFileName!!), progressCallback)
                     }
@@ -697,20 +697,11 @@ class VideoDownload {
         return cipher.doFinal(encryptedSegment)
     }
 
-    private suspend fun combineSegments(context: Context, segmentFiles: List<File>, targetFile: File) = withContext(Dispatchers.IO) {
-        require(segmentFiles.isNotEmpty()) { "segmentFiles must not be empty" }
-
+    // Remuxes the concatenated HLS segments (raw TS or init map + fMP4 fragments) into the target container.
+    private suspend fun remuxSegments(inputFile: File, targetFile: File) = withContext(Dispatchers.IO) {
         suspendCancellableCoroutine { continuation ->
-            val concatInput = buildString {
-                append("concat:")
-                append(
-                    segmentFiles.joinToString("|") { file ->
-                        file.absolutePath
-                    }
-                )
-            }
-
-            val cmd = "-i \"$concatInput\" -c copy \"${targetFile.absolutePath}\""
+            val cmd = "-i \"${inputFile.absolutePath}\" -c copy \"${targetFile.absolutePath}\""
+            val recentLogs = ArrayDeque<String>()
 
             val statisticsCallback = StatisticsCallback { _ ->
                 //No callback
@@ -726,18 +717,26 @@ class VideoDownload {
                     if (ReturnCode.isSuccess(completedSession.returnCode)) {
                         continuation.resumeWith(Result.success(Unit))
                     } else {
-                        val errorMessage = if (ReturnCode.isCancel(completedSession.returnCode)) {
-                            "Command cancelled"
-                        } else {
-                            "Command failed with state '${completedSession.state}' " +
-                                    "and return code ${completedSession.returnCode}, " +
-                                    "stack trace ${completedSession.failStackTrace}"
+                        val returnCode = completedSession.returnCode
+                        val error = when {
+                            ReturnCode.isCancel(returnCode) -> RuntimeException("Command cancelled")
+                            // FFmpeg returns AVERROR(ENOSPC) when the output can't be written
+                            returnCode?.value == -28 -> Exception("Not enough space on device")
+                            else -> RuntimeException(
+                                "Command failed with state '${completedSession.state}' " +
+                                        "and return code $returnCode: " +
+                                        synchronized(recentLogs) { recentLogs.joinToString(" | ") })
                         }
-                        continuation.resumeWithException(RuntimeException(errorMessage))
+                        continuation.resumeWithException(error)
                     }
                 },
                 { log ->
                     Logger.v(TAG, log.message)
+                    val message = log.message.trim()
+                    if (message.isNotEmpty()) synchronized(recentLogs) {
+                        recentLogs.addLast(message)
+                        while (recentLogs.size > 3) recentLogs.removeFirst()
+                    }
                 },
                 statisticsCallback,
                 executorService
@@ -750,7 +749,7 @@ class VideoDownload {
         }
     }
 
-    private suspend fun downloadHlsSource(context: Context, name: String, client: ManagedHttpClient, modifier: IRequestModifier?, hlsUrl: String, targetFile: File, onProgress: (Long, Long, Long) -> Unit): Long {
+    private suspend fun downloadHlsSource(name: String, client: ManagedHttpClient, modifier: IRequestModifier?, hlsUrl: String, targetFile: File, onProgress: (Long, Long, Long) -> Unit): Long {
         if (targetFile.exists())
             targetFile.delete()
 
@@ -787,7 +786,13 @@ class VideoDownload {
                 .array()
         }
 
-        val segmentFiles = arrayListOf<File>()
+        // Segments are appended to one file next to the target. The system can evict files from
+        // cacheDir while a long stream downloads, and FFmpeg's concat: input opens every segment at once.
+        val segmentsFile = File(targetFile.parentFile, "${targetFile.name}.segments")
+        if (segmentsFile.exists())
+            segmentsFile.delete()
+        val segmentsOut = FileOutputStream(segmentsFile)
+        var segmentsOutClosed = false
         try {
             val playlistResp = client.get(hlsUrl, mutableMapOf(), modifier)
 
@@ -857,15 +862,7 @@ class VideoDownload {
                     throw IllegalStateException("HLS MAP segment too large to handle.")
                 }
 
-                val segmentFile = File(context.cacheDir, "segment-${UUID.randomUUID()}")
-                val outStr = segmentFile.outputStream()
-                try {
-                    segmentFiles.add(segmentFile)
-                    outStr.write(mapBytes)
-                    outStr.flush()
-                } finally {
-                    outStr.close()
-                }
+                segmentsOut.write(mapBytes)
                 downloadedTotalLength += mapBytes.size
             }
 
@@ -925,14 +922,7 @@ class VideoDownload {
                 }
                 val expectedTotal = avgLen * (totalSegments - 1) + segmentLength
 
-                val segmentFile = File(context.cacheDir, "segment-${UUID.randomUUID()}")
-                val outStr = segmentFile.outputStream()
-                try {
-                    segmentFiles.add(segmentFile)
-                    outStr.write(segmentBytes)
-                } finally {
-                    outStr.close()
-                }
+                segmentsOut.write(segmentBytes)
                 downloadedTotalLength += segmentLength
 
                 bytesSinceLastSpeedUpdate += segmentLength
@@ -948,7 +938,11 @@ class VideoDownload {
                 mediaSegmentIndex++
             }
 
-            combineSegments(context, segmentFiles, targetFile)
+            if (downloadedTotalLength == 0L)
+                throw IllegalStateException("HLS playlist has no segments")
+            segmentsOut.close()
+            segmentsOutClosed = true
+            remuxSegments(segmentsFile, targetFile)
             Logger.i(TAG, "Finished HLS Source for $name")
         } catch (ioex: IOException) {
             if (targetFile.exists())
@@ -963,9 +957,9 @@ class VideoDownload {
             throw ex
         }
         finally {
-            for (segmentFile in segmentFiles) {
-                segmentFile.delete()
-            }
+            if (!segmentsOutClosed)
+                segmentsOut.close()
+            segmentsFile.delete()
         }
 
         return downloadedTotalLength
