@@ -5,7 +5,7 @@ from scipy.io import wavfile
 from scipy.signal import resample_poly, butter, sosfilt
 from robot import speak, lib
 
-lib.espeak_SetParameter(1, 126, 0)
+lib.espeak_SetParameter(1, 120, 0)
 R = 48000
 music = np.zeros((40 * R, 2))
 rng = np.random.default_rng(23)
@@ -96,34 +96,67 @@ for at in [2.35, 7.95, 13.74, 20.29, 21.83, 25.83, 32.34, 34.34]:
     sound(at, 86, 0.34, 0.075)
 for j, n in enumerate((50, 57, 64, 66, 73)):
     sound(36.5 + j * 0.13, n, 2.4, 0.128, 0.18 * (j - 2))
-# Phonetic English, spoken by eSpeak NG with the Russian voice.
+# Russian voice, explicit stress and voiced endings for English words.
+# Keep the script alongside its eSpeak pronunciation for the edit.
 lines = [
-    (0.12, "Файв пэрсэ́нт даунло́удид."),
-    (2.58, "Плэй уайл ит даунло́удз."),
-    (5.58, "Вайт сэ́кшэнз ар сэйвд он ёр дива́йс."),
-    (8.68, "Сик эхэ́д. Зэт сэ́кшэн даунло́удз фёрст."),
-    (12.14, "Энэ́йбл о́томатик даунло́удз он вай фай."),
-    (15.23, "Сэйв э ви́део эз ю вотч."),
-    (18.14, "О́пэн чэ́птэрз."),
-    (20.3, "Сэлэ́кт э та́ймстэмп ту джамп эхэ́д."),
-    (24.61, "Но́у нэ́творк."),
-    (26.34, "Плэй зэ сэйвд ви́део офла́йн."),
-    (30.65, "Сэлэ́кт дилит плэйд."),
-    (32.64, "Ривью́ зэ сайз."),
-    (34.4, "Конфёрм."),
-    (36.8, "Шэйдз ов Джэй. Фо́р А́ндройд."),
+    (0.12, "Five percent downloaded.", "[[f'Ajv pE#rs'Ent d'Aunl,oudId]]."),
+    (2.58, "Play while it downloads.", "[[pl'Ej 'uAjl It d'Aunl,oudz]]."),
+    (
+        5.58,
+        "White sections are saved on your device.",
+        "[[u'Ajt s'EkSE2nz Ar s'Ejvd on_ j'or dIv'Ajs]].",
+    ),
+    (
+        8.68,
+        "Seek ahead. That section downloads first.",
+        "[[s'ik E#x'Ed]]. [[z'Et s'EkSE2n_ d'Aunl,oudz f'8rst]].",
+    ),
+    (
+        12.14,
+        "Enable automatic downloads on Wi-Fi.",
+        "[[In'Ejbl otVm'AtIk d'Aunl,oudz on_ v'Aj f'Aj]].",
+    ),
+    (15.23, "Save a video as you watch.", "[[s'Ejv E2 v'IdIo Ez ju v'otS;]]."),
+    (18.14, "Open chapters.", "[['oupE2n_ tS;'EptE2rz]]."),
+    (
+        20.3,
+        "Select a timestamp to jump ahead.",
+        "[[sE#l'Ekt E2 t'Ajmst,Emp tu dZ'Amp E#x'Ed]].",
+    ),
+    (24.61, "No network.", "[[n'ou n'Etv,ork]]."),
+    (26.34, "Play the saved video offline.", "[[pl'Ej zE2 s'Ejvd v'IdIo ofl'Ajn_]]."),
+    (30.65, "Select Delete Played.", "[[sE#l'Ekt dIl'it pl'Ejd]]."),
+    (32.64, "Review the size.", "[[rIv'ju zE2 s'Ajz]]."),
+    (34.4, "Confirm.", "[[kVnf'8rm]]."),
+    (36.8, "Shades of Jay. For Android.", "[[S'Ejdz ov dZ'Ej]]. [[for 'Androjt]]."),
 ]
-for idx, (at, line) in enumerate(lines):
-    speak(line, "spoken.wav")
+bed_gain = np.ones(len(music))
+speech = np.zeros_like(music)
+for idx, (at, script, phones) in enumerate(lines):
+    speak(phones, "spoken.wav", phonemes=True)
     r, v = wavfile.read("spoken.wav")
     v = resample_poly(v.astype(float), R, r)
     v = sosfilt(butter(2, [105, 8500], fs=R, btype="band", output="sos"), v)
     real = np.flatnonzero(abs(v) > 220)
     v = v[max(0, real[0] - 640) : real[-1] + 750]
-    print(idx, round(at + len(v) / R, 2))
-    v *= 1 + 0.125 * np.sin(2 * np.pi * 67 * np.arange(len(v)) / R)
+    end = at + len(v) / R
+    print(script, round(at, 2), round(end, 2))
+    if end > (lines[idx + 1][0] if idx + 1 < len(lines) else 40) - 0.08:
+        raise ValueError("Voice cue overlaps the next cut")
+    # Lower the score under speech, with a short look-ahead and a smooth release.
+    start = round(at * R)
+    stop = start + len(v)
+    left = max(0, start - round(0.1 * R))
+    right = min(len(music), stop + round(0.22 * R))
+    envelope = np.interp(
+        np.arange(left, right), [left, start, stop, right], [1, 0.77, 0.77, 1]
+    )
+    bed_gain[left:right] = np.minimum(bed_gain[left:right], envelope)
+    v += 0.23 * sosfilt(butter(2, [1700, 4300], fs=R, btype="band", output="sos"), v)
+    v *= 1 + 0.085 * np.sin(2 * np.pi * 67 * np.arange(len(v)) / R)
     v = 0.49 * np.tanh(v / (np.std(v) * 2.7))
-    add(at, v)
-    add(at + 0.074, v * 0.06, -0.42)
+    speech[start:stop] += v[:, None]
+music *= bed_gain[:, None]
+music += speech
 music[-48000:] *= np.linspace(1, 0, 48000)[:, None]
 wavfile.write("mix.wav", R, (np.tanh(music) * 30900).astype("int16"))

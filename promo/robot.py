@@ -20,10 +20,12 @@ for k, v in [(1, 130), (3, 33), (4, 8)]:
     lib.espeak_SetParameter(k, v, 0)
 
 
-def speak(s, path):
+def speak(s, path, *, phonemes=False):
     chunks.clear()
     b = s.encode()
-    assert not lib.espeak_Synth(b, len(b) + 1, 0, 1, 0, 1, None, None)
+    flags = 1 | (0x100 if phonemes else 0)  # UTF-8 and optional eSpeak phoneme input
+    if lib.espeak_Synth(b, len(b) + 1, 0, 1, 0, flags, None, None):
+        raise RuntimeError("Speech synthesis failed")
     lib.espeak_Synchronize()
     with wave.open(path, "wb") as f:
         f.setparams((1, 2, rate, 0, "NONE", ""))
