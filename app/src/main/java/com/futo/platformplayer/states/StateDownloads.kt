@@ -45,7 +45,7 @@ import com.futo.platformplayer.helpers.VideoHelper
 import com.futo.platformplayer.api.media.models.streams.sources.IHLSManifestAudioSource
 import com.futo.platformplayer.downloads.AutoDownloadInfo
 import com.futo.platformplayer.downloads.AutoDownloadPolicy
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import com.futo.platformplayer.share
 import com.futo.platformplayer.stores.FragmentedStorage
 import com.futo.platformplayer.stores.v2.ManagedStore
@@ -305,17 +305,10 @@ class StateDownloads {
      * far in [timeoutMs] or failed.
      */
     suspend fun awaitPartialVideo(video: IPlatformVideoDetails, timeoutMs: Long): VideoLocal? {
-        val deadline = System.currentTimeMillis() + timeoutMs;
-        while(System.currentTimeMillis() < deadline) {
-            val download = findDownload(video.id) ?: return getCachedVideo(video.id);
-            if(download.state == VideoDownload.State.ERROR)
-                return null;
-            val partial = try { download.toPartialLocal(video) } catch(_: Throwable) { null };
-            if(partial != null)
-                return partial;
-            delay(150);
-        }
-        return null;
+        val download = findDownload(video.id) ?: return getCachedVideo(video.id);
+        return withTimeoutOrNull(timeoutMs) {
+            download.awaitPartialLocal(video) ?: getCachedVideo(video.id);
+        };
     }
     /** Removes the unfinished automatic download of the video [id], if there is one. */
     fun cancelAutoDownload(id: PlatformID) {
@@ -563,6 +556,7 @@ class StateDownloads {
 
     fun removeDownload(download: VideoDownload) {
         download.isCancelled = true;
+        download.notifyPlaybackChanged();
         download.cleanup();
         // A finished download hands its files to the downloaded video, anything else leaves
         // partial files that nothing would continue from

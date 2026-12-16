@@ -68,6 +68,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -224,8 +225,31 @@ class VideoDownload {
     val onProgressChanged = Event1<Double>();
 
 
+    // A video has one startup waiter. Keep a wakeup even if a track arrives before it starts waiting.
+    @Transient
+    private val playbackChanged = Channel<Unit>(Channel.CONFLATED);
+
+    internal fun notifyPlaybackChanged() {
+        playbackChanged.trySend(Unit);
+    }
+
+    internal suspend fun awaitPartialLocal(details: IPlatformVideoDetails): VideoLocal? {
+        while(!isCancelled && state != State.ERROR && state != State.COMPLETED) {
+            try {
+                toPartialLocal(details)?.let { return it };
+            } catch(ex: Exception) {
+                Logger.e(TAG, "Failed to open the automatic download of ${details.name}", ex);
+                return null;
+            }
+            playbackChanged.receive();
+        }
+        return null;
+    }
+
     fun changeState(newState: State) {
         state = newState;
+        if(newState == State.ERROR || newState == State.COMPLETED)
+            notifyPlaybackChanged();
         onStateChanged.emit(newState);
     }
 
@@ -603,6 +627,7 @@ class VideoDownload {
                     if(sizes.second > 0) audioFileSize = sizes.second;
                 }
                 else throw NotImplementedError("NotImplemented video download: " + actualVideoSource.javaClass.name);
+                notifyPlaybackChanged();
             });
         }
         if(actualAudioSource != null && !(actualVideoSource is JSUMPSource && actualAudioSource is JSUMPAudioSource)) {
@@ -650,6 +675,7 @@ class VideoDownload {
                     audioFileSize = downloadUMPAudioOnly(client, actualAudioSource, File(downloadDir, audioFileName!!), progressCallback);
                 }
                 else throw NotImplementedError("NotImplemented audio download: " + actualAudioSource.javaClass.name);
+                notifyPlaybackChanged();
             });
         }
         if (subtitleSource != null) {
@@ -719,8 +745,14 @@ class VideoDownload {
             if(HlsSegmentStore.isStore(file))
                 continue;
             // A file in ranges plays once its start is there, that is where its headers are
-            val store = PartialFileStore.open(file) ?: return null;
-            if(store.presentEnd(0) <= 0)
+            val store = PartialFileStore.open(file);
+            if(store == null) {
+                // A short track may have finished and lost its .parts file before the other started.
+                val size = if(file == videoFile) videoFileSize else audioFileSize;
+                if(size == null || size <= 0 || file.length() != size || PartialFileStore.isStore(file))
+                    return null;
+            }
+            else if(store.presentEnd(0) <= 0)
                 return null;
         }
 
@@ -954,6 +986,7 @@ class VideoDownload {
             throw if (ioex.message?.contains("ENOSPC") == true) Exception("Not enough space on device", ioex) else ioex
         }
         store.beginWriting()
+        notifyPlaybackChanged()
         try {
             if (store.storedBytes > 0)
                 Logger.i(TAG, "Download '$name' continues with ${(store.presentDuration / store.totalDuration * 100).toInt()}% already stored")
@@ -1582,36 +1615,54 @@ class VideoDownload {
     }
 
     private fun downloadFileSource(name: String, client: ManagedHttpClient, modifier: IRequestModifier?, videoUrl: String, targetFile: File, onProgress: (Long, Long, Long) -> Unit): Long {
-        val head = client.tryHead(videoUrl, modifier);
-        val relatedPlugin = (video?.url ?: videoDetails?.url)?.let { StatePlatform.instance.getContentClient(it) }?.let { if(it is JSClient) it else null };
-        if(Settings.instance.downloads.byteRangeDownload && head?.containsKey("accept-ranges") == true && head.containsKey("content-length"))
-        {
-            val maxParallel = if(relatedPlugin != null && relatedPlugin.config.maxDownloadParallelism > 0)
-                relatedPlugin.config.maxDownloadParallelism else 99;
-            val concurrency = Math.min(maxParallel, Settings.instance.downloads.getByteRangeThreadCount());
-            Logger.i(TAG, "Download $name ByteRange Parallel (${concurrency}): " + videoUrl);
-            val sourceLength = head["content-length"]!!.toLong();
-            // Tells a later attempt whether what is stored is still the same file. The url is of
-            // no use for that, sources hand out a new one every time
-            val storeKey = "file $sourceLength ${head["last-modified"] ?: ""} ${head["etag"] ?: ""}".replace('\n', ' ').replace('\r', ' ');
-            // A track that an earlier attempt finished is a plain file of the full length
-            if(sourceLength > 0 && targetFile.isFile && !PartialFileStore.isStore(targetFile) && targetFile.length() == sourceLength) {
-                Logger.i(TAG, "Download $name is already complete");
-                onProgress(sourceLength, sourceLength, 0);
+        val useRanges = Settings.instance.downloads.byteRangeDownload;
+        // On a new automatic download give the opening range the connection to itself. Start
+        // parallel requests once it is in the store. Resumes still validate the file with HEAD.
+        val first = if(useRanges && auto != null && !targetFile.exists()) {
+            try {
+                client.get(videoUrl, mutableMapOf("Range" to "bytes=0-${OpeningRange.SIZE - 1}"), modifier);
+            } catch(_: IOException) { null }
+        } else null;
+        first.use { response ->
+            val opening = response?.let {
+                OpeningRange.parse(it.code, it.getHeaderFlat("content-range"), it.body?.contentLength() ?: -1, it.url)
+            };
+            // Some plugins rewrite ranges and some servers ignore them. Keep the old probe for those.
+            if(opening == null)
+                response?.close();
+            val head = if(opening != null) response.getHeadersFlat() else if(useRanges) client.tryHead(videoUrl, modifier) else null;
+            val sourceLength = opening?.total ?: head?.get("content-length")?.toLongOrNull()?.takeIf { head.containsKey("accept-ranges") };
+            if(sourceLength != null && head != null) {
+                val relatedPlugin = (video?.url ?: videoDetails?.url)?.let { StatePlatform.instance.getContentClient(it) }?.let { if(it is JSClient) it else null };
+                val maxParallel = if(relatedPlugin != null && relatedPlugin.config.maxDownloadParallelism > 0)
+                    relatedPlugin.config.maxDownloadParallelism else 99;
+                val concurrency = Math.min(maxParallel, Settings.instance.downloads.getByteRangeThreadCount());
+                Logger.i(TAG, "Download $name ByteRange Parallel (${concurrency}): " + videoUrl);
+                // Tells a later attempt whether what is stored is still the same file. The url is of
+                // no use for that, sources hand out a new one every time
+                val storeKey = "file $sourceLength ${head["last-modified"] ?: ""} ${head["etag"] ?: ""}".replace('\n', ' ').replace('\r', ' ');
+                // A track that an earlier attempt finished is a plain file of the full length
+                if(sourceLength > 0 && targetFile.isFile && !PartialFileStore.isStore(targetFile) && targetFile.length() == sourceLength) {
+                    Logger.i(TAG, "Download $name is already complete");
+                    onProgress(sourceLength, sourceLength, 0);
+                    return sourceLength;
+                }
+                try {
+                    downloadSource_RangesToStore(name, client, modifier, videoUrl, targetFile, sourceLength, storeKey, concurrency, onProgress) { store ->
+                        if(opening != null)
+                            response.body?.use { opening.copyTo(it.byteStream(), store, ::notifyPlaybackChanged) };
+                    };
+                }
+                catch(ioex: IOException) {
+                    // The store stays on disk, the next attempt continues from it
+                    if(ioex.message?.contains("ENOSPC") ?: false)
+                        throw Exception("Not enough space on device", ioex);
+                    else
+                        throw ioex;
+                }
+                Logger.i(TAG, "$name downloadSource Finished");
                 return sourceLength;
             }
-            try {
-                downloadSource_RangesToStore(name, client, modifier, videoUrl, targetFile, sourceLength, storeKey, 1024*512, concurrency, onProgress);
-            }
-            catch(ioex: IOException) {
-                // The store stays on disk, the next attempt continues from it
-                if(ioex.message?.contains("ENOSPC") ?: false)
-                    throw Exception("Not enough space on device", ioex);
-                else
-                    throw ioex;
-            }
-            Logger.i(TAG, "$name downloadSource Finished");
-            return sourceLength;
         }
 
         // Without ranges the file comes in one piece from the start, a partial one is of no use
@@ -1656,14 +1707,18 @@ class VideoDownload {
      * in the file. What an earlier attempt stored is kept, and when a player waits for a part of
      * the file the download goes on from there.
      */
-    private fun downloadSource_RangesToStore(name: String, client: ManagedHttpClient, modifier: IRequestModifier?, url: String, targetFile: File, sourceLength: Long, storeKey: String, rangeSize: Int, concurrency: Int, onProgress: (Long, Long, Long) -> Unit) {
+    private fun downloadSource_RangesToStore(name: String, client: ManagedHttpClient, modifier: IRequestModifier?, url: String, targetFile: File, sourceLength: Long, storeKey: String, concurrency: Int, onProgress: (Long, Long, Long) -> Unit, writeOpening: (PartialFileStore) -> Unit) {
         val store = PartialFileStore.openOrCreate(targetFile, storeKey);
         val pool = ForkJoinPool(concurrency);
         store.beginWriting();
         try {
             store.setTotalLength(sourceLength);
-            if(store.presentBytes > 0)
+            if(store.presentBytes > 0) {
                 Logger.i(TAG, "Download $name continues with ${store.presentBytes * 100 / sourceLength.coerceAtLeast(1)}% already stored");
+                notifyPlaybackChanged();
+            }
+            if(isCancelled) throw CancellationException("Cancelled");
+            writeOpening(store);
             onProgress(sourceLength, store.presentBytes, 0);
 
             val rangeVariance = 1024 * 64;
@@ -1687,7 +1742,7 @@ class VideoDownload {
                 val ranges = ArrayList<LongRange>();
                 var position = cursor;
                 while(ranges.size < concurrency) {
-                    val toRead = rangeSize + ThreadLocalRandom.current().nextInt(rangeVariance * -1, rangeVariance);
+                    val toRead = OpeningRange.SIZE + ThreadLocalRandom.current().nextInt(rangeVariance * -1, rangeVariance);
                     val range = store.nextMissing(position, sourceLength, toRead.toLong()) ?: break;
                     ranges.add(range);
                     position = range.last + 1;
@@ -1714,6 +1769,8 @@ class VideoDownload {
                             throw IOException("Range ${result.second}-${result.third} came back with ${result.first.size} bytes");
                         // What arrived is kept, also when another range of the batch failed
                         store.write(result.second, if(result.first.size == length) result.first else result.first.copyOf(length));
+                        if(result.second == 0L)
+                            notifyPlaybackChanged();
                         readSinceLastSpeedTest += length;
                     }
                     catch(ex: Throwable) {
