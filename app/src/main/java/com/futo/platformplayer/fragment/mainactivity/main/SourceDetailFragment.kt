@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Rect
 import android.graphics.drawable.Animatable
 import android.net.Uri
 import android.os.Bundle
@@ -15,6 +16,7 @@ import android.webkit.CookieManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import com.futo.platformplayer.R
@@ -97,6 +99,19 @@ class SourceDetailFragment : MainFragment() {
             _settingsForm = findViewById(R.id.source_settings);
             _layoutLoader = findViewById(R.id.layout_loader);
             _imageSpinner = findViewById(R.id.image_spinner);
+
+            val scroll = findViewById<ScrollView>(R.id.scroll_source);
+            _settingsForm.onSearchActiveChanged.subscribe { active ->
+                //Results show under the search field, which needs a page long enough to scroll it to the top
+                _settingsForm.minimumHeight = if(active) scroll.height else 0;
+                if(active)
+                    scroll.post {
+                        val bounds = Rect();
+                        _settingsForm.searchView.getDrawingRect(bounds);
+                        scroll.offsetDescendantRectToMyCoords(_settingsForm.searchView, bounds);
+                        scroll.smoothScrollTo(0, bounds.top);
+                    };
+            }
 
             updateSourceViews();
         }

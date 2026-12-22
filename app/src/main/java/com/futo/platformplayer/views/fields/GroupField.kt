@@ -3,6 +3,7 @@ package com.futo.platformplayer.views.fields
 import android.content.Context
 import android.util.AttributeSet
 import android.view.View
+import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.futo.platformplayer.R
@@ -99,6 +100,12 @@ class GroupField : LinearLayout, IField {
         _fields = newFields;
 
         return this;
+    }
+
+    /** Puts [view] between the title and the fields. */
+    fun setHeaderView(view: View) {
+        (view.parent as? ViewGroup)?.removeView(view);
+        (_container.parent as ViewGroup).let { it.addView(view, it.indexOfChild(_container)) };
     }
 
     override fun fromField(obj: Any, field: Field, formField: FormField?, advanced: Boolean) : GroupField {

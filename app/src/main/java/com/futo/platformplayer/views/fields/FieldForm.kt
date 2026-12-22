@@ -5,11 +5,13 @@ import android.util.AttributeSet
 import android.view.View
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import androidx.core.widget.addTextChangedListener
 import com.futo.platformplayer.R
 import com.futo.platformplayer.UIDialogs
 import com.futo.platformplayer.api.media.platforms.js.SourcePluginConfig
+import com.futo.platformplayer.constructs.Event1
 import com.futo.platformplayer.constructs.Event2
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +38,12 @@ class FieldForm : LinearLayout {
     val onChanged = Event2<IField, Any>();
 
     private var _fields : List<IField> = arrayListOf();
+    /** The fields made by [fromPluginSettings] with their settings, null for a form made from an object */
+    private var _pluginFields : List<Pair<SourcePluginConfig.Setting, IField>>? = null;
+
+    /** Emits whether the search field is in use, so it has the focus or holds text */
+    val onSearchActiveChanged = Event1<Boolean>();
+    val searchView: View get() = _containerSearch;
 
     private var _showAdvancedSettings: Boolean = false;
 
@@ -45,12 +53,60 @@ class FieldForm : LinearLayout {
         _editSearch = findViewById(R.id.edit_search);
         _fieldsContainer = findViewById(R.id.field_form_container);
 
+        val buttonClearSearch = findViewById<ImageButton>(R.id.button_clear_search);
+        buttonClearSearch.setOnClickListener { _editSearch.setText(""); };
+
         _editSearch.addTextChangedListener {
+            buttonClearSearch.visibility = if(it.isNullOrEmpty()) View.INVISIBLE else View.VISIBLE;
             updateSettingsVisibility();
+        }
+        _editSearch.setOnFocusChangeListener { _, focused ->
+            onSearchActiveChanged.emit(focused || _editSearch.text.isNotEmpty());
         }
     }
 
+    /**
+     * Shows the plugin settings that match the search. Headers are followed by their settings in
+     * one flat list, a header that matches shows all of its settings. A search also finds advanced
+     * settings while those are hidden.
+     */
+    private fun updatePluginSettingsVisibility(fields: List<Pair<SourcePluginConfig.Setting, IField>>) {
+        val words = _editSearch.text.toString().lowercase().split(' ').filter { it.isNotEmpty() };
+        val isSearching = words.isNotEmpty();
+        fun matches(field: IField): Boolean {
+            val txt = field.searchContent?.lowercase() ?: "";
+            return words.all { txt.contains(it) };
+        }
+
+        var header: GroupField? = null;
+        var headerMatches = false;
+        for((setting, field) in fields) {
+            val allowed = isSearching || _showAdvancedSettings || !field.isAdvanced;
+            if(field is GroupField) {
+                header = field;
+                headerMatches = matches(field);
+                field.visibility = if(allowed && headerMatches) View.VISIBLE else View.GONE;
+                continue;
+            }
+            val visible = allowed && isDependencyMet(setting, fields) && (headerMatches && header != null || matches(field));
+            (field as View).visibility = if(visible) View.VISIBLE else View.GONE;
+            if(visible && isSearching)
+                header?.visibility = View.VISIBLE;
+        }
+    }
+    private fun isDependencyMet(setting: SourcePluginConfig.Setting, fields: List<Pair<SourcePluginConfig.Setting, IField>>): Boolean {
+        if(setting.dependency == null)
+            return true;
+        val dependentField = fields.firstOrNull { it.first.variableOrName == setting.dependency } ?: return false;
+        return IField.isValueTrue(dependentField.second.value);
+    }
+
     fun updateSettingsVisibility(group: GroupField? = null, allowEmptyGroups: Boolean = false) {
+        _pluginFields?.let {
+            updatePluginSettingsVisibility(it);
+            return;
+        }
+
         val settings = group?.getFields() ?: _fields;
         val query = _editSearch.text.toString().lowercase();
 
@@ -100,6 +156,7 @@ class FieldForm : LinearLayout {
     }
 
     fun fromObject(scope: CoroutineScope, obj : Any, onLoaded: (()->Unit)? = null) {
+        _pluginFields = null;
         _fieldsContainer.removeAllViews();
 
         scope.launch(Dispatchers.Default) {
@@ -132,6 +189,7 @@ class FieldForm : LinearLayout {
         }
     }
     fun fromObject(obj : Any) {
+        _pluginFields = null;
         _fieldsContainer.removeAllViews();
         val newFields = getFieldsFromObject(context, obj);
         for(field in newFields) {
@@ -151,9 +209,12 @@ class FieldForm : LinearLayout {
         val newFields = getFieldsFromPluginSettings(context, settings, values, {
             setShowAdvancedSettings(it, true);
         });
+        _pluginFields = newFields;
         if (newFields.isEmpty()) {
+            setSearchVisible(false);
             return;
         }
+        setSearchVisible(newFields.count { it.second !is GroupField } >= MIN_PLUGIN_SETTINGS_FOR_SEARCH);
 
         if(groupTitle == null) {
             for(field in newFields) {
@@ -173,6 +234,7 @@ class FieldForm : LinearLayout {
             }
             val group = GroupField(context, groupTitle, groupDescription)
                 .withFields(newFields.map { it.second });
+            group.setHeaderView(_containerSearch);
             _fieldsContainer.addView(group as View);
             _fields = newFields.map { it.second };
             updateSettingsVisibility(null, true);
@@ -192,26 +254,8 @@ class FieldForm : LinearLayout {
                 }
             }
         }
-        if(setting.dependency != null) {
-            val dependentField = others.firstOrNull { it.first.variableOrName == setting.dependency };
-            if (dependentField == null || dependentField.second !is View) {
-                (field as View).visibility = View.GONE;
-            } else {
-                val dependencyReady = IField.isValueTrue(dependentField.second.value);
-                if (!dependencyReady) {
-                    (field as View).visibility = View.GONE;
-                }
-
-                dependentField.second.onChanged.subscribe { _, value, _ ->
-                    val isValid = IField.isValueTrue(value);
-                    if (isValid) {
-                        (field as View).visibility = View.VISIBLE;
-                    } else {
-                        (field as View).visibility = View.GONE;
-                    }
-                }
-            }
-        }
+        if(others.any { it.first.dependency == setting.variableOrName })
+            field.onChanged.subscribe { _, _, _ -> updateSettingsVisibility(); };
     }
 
     fun setObjectValues(){
@@ -237,6 +281,8 @@ class FieldForm : LinearLayout {
 
     companion object
     {
+        private const val MIN_PLUGIN_SETTINGS_FOR_SEARCH = 6;
+
         const val DROPDOWN = "dropdown";
         const val GROUP = "group";
         const val READONLYTEXT = "readonlytext";

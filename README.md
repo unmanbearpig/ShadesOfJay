@@ -85,6 +85,11 @@ Export remuxes a stored HLS download to MP4.
 - "Don't refresh" in Subscription Settings stops the app from fetching a channel. Its cached videos stay in the feed.
 - Channel search and search suggestions skip sources that have Search turned off.
 
+### Source settings
+
+- The settings of a source have a search field. It also finds advanced settings while "Show Advanced" is off.
+- Settings that depend on a switched off setting stay hidden, such as the SponsorBlock categories without SponsorBlock.
+
 ### Updates
 
 Automatic update checks are off, because an upstream release would replace the fork.
