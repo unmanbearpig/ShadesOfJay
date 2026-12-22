@@ -58,6 +58,11 @@ Export remuxes a stored HLS download to MP4.
 - Removing an unfinished download deletes its partial files.
 - Delete played in the Downloads tab deletes every downloaded video you watched to the end, after it shows how many and how large they are. A video counts as watched to the end when the watch history has it in the last tenth or the last 30 seconds. The video open in the player and videos of downloaded playlists stay.
 
+### Watch history
+
+- Mark as watched. It is in the options menu of a video in a list and in the button row under the player. The button also closes the video, and so does the menu when that video is open.
+- The progress bar on a video in a list updates when its history changes.
+
 ### Chapters
 
 - When a source gives no chapters for a video, the app reads them from a list of time stamps in the description, such as `03:40 News`. They show as the chapter name in the player and in the Chapters list. This also gives chapters to downloaded videos, which upstream plays without any.

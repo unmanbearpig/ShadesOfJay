@@ -1,5 +1,6 @@
 package com.futo.platformplayer.states
 
+import com.futo.platformplayer.R
 import com.futo.platformplayer.UIDialogs
 import com.futo.platformplayer.Settings
 import com.futo.platformplayer.api.media.models.contents.IPlatformContent
@@ -172,17 +173,25 @@ class StateHistory {
         return result;
     }
 
-    fun markAsWatched(video: IPlatformVideo) {
+    /** Puts the video in the history at its end and tells the user. Returns whether it was saved. */
+    fun markAsWatched(video: IPlatformVideo): Boolean {
         try {
+            if(StateApp.instance.privateMode) {
+                UIDialogs.toast(StateApp.instance.context.getString(R.string.mark_as_watched_private_mode));
+                return false;
+            }
             val history = getHistoryByVideo(video, true, OffsetDateTime.now());
             if (history != null) {
                 updateHistoryPosition(video, history, true, Math.max(1, video.duration - 1));
+                UIDialogs.toast(StateApp.instance.context.getString(R.string.marked_as_watched), false);
+                return true;
             }
         }
         catch(ex: Throwable) {
             Logger.e(TAG, "Failed to mark as watched", ex);
             UIDialogs.toast("Failed to mark as watched\n" + ex.message);
         }
+        return false;
     }
 
     fun removeHistory(url: String) {

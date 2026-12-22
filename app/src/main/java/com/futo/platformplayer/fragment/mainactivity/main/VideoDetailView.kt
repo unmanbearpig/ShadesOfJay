@@ -210,6 +210,7 @@ class VideoDetailView : ConstraintLayout {
     private var _autoDownloadJob: Job? = null;
     private val _playbackTracking = PlaybackTracking();
     private var _historyIndex: DBHistory.Index? = null;
+    private var _historySaveJob: Job? = null;
 
     val currentUrl get() = video?.url ?: _searchVideo?.url ?: _url;
 
@@ -896,6 +897,7 @@ class VideoDetailView : ConstraintLayout {
             _cast.cancel()
             StateCasting.instance.cancel()
             video = null;
+            _historyIndex = null; //Reopening the video reads its position from the history again
             _container_content_liveChat?.close();
             _player.clear();
             cleanupPlaybackTracker();
@@ -986,6 +988,16 @@ class VideoDetailView : ConstraintLayout {
         }
     }
 
+    private fun markAsWatchedAndClose() {
+        val v = video ?: _searchVideo ?: return;
+        fragment.lifecycleScope.launch(Dispatchers.Main) {
+            //A position that is still being saved would replace the mark
+            _historySaveJob?.join();
+            if(StateHistory.instance.markAsWatched(v))
+                onClose.emit();
+        }
+    }
+
     fun updateMoreButtons() {
         val isLimitedVersion = video?.url != null && StatePlatform.instance.getContentClientOrNull(video!!.url)?.let {
             if (it is JSClient)
@@ -1000,6 +1012,12 @@ class VideoDetailView : ConstraintLayout {
                 };
             }
         },
+            if(!(video?.isLive ?: false) && video !is TutorialFragment.TutorialVideo)
+                RoundButton(context, R.drawable.ic_mark_watched, context.getString(R.string.mark_as_watched), TAG_MARK_WATCHED) {
+                    _slideUpOverlay?.hide();
+                    markAsWatchedAndClose();
+                }
+            else null,
             _chapters?.let {
               if(it != null && it.size > 0)
                   RoundButton(context, R.drawable.ic_list, "Chapters", TAG_CHAPTERS) {
@@ -3457,7 +3475,7 @@ class VideoDetailView : ConstraintLayout {
         val currentTime = System.currentTimeMillis();
         if (updateHistory && (_lastPositionSaveTime == -1L || currentTime - _lastPositionSaveTime > 5000)) {
             if (v !is TutorialFragment.TutorialVideo) {
-                fragment.lifecycleScope.launch(Dispatchers.IO) {
+                _historySaveJob = fragment.lifecycleScope.launch(Dispatchers.IO) {
                     StateDownloads.instance.touchAutoDownload(v.id, positionMilliseconds / 1000);
                     val history = getHistoryIndex(v) ?: return@launch;
                     StateHistory.instance.updateHistoryPosition(v, history, true, (positionMilliseconds.toFloat() / 1000.0f).toLong(), null, true, StatePlayer.instance.playlistId);
@@ -3810,6 +3828,7 @@ class VideoDetailView : ConstraintLayout {
         /** How long a video waits for its automatic download to have something to play */
         private const val AUTO_DOWNLOAD_WAIT_MS = 8000L;
         const val TAG_ADD = "add";
+        const val TAG_MARK_WATCHED = "mark_watched";
         const val TAG_BACKGROUND = "background";
         const val TAG_DOWNLOAD = "download";
         const val TAG_SHARE = "share";

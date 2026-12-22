@@ -144,6 +144,33 @@ open class PreviewVideoView : LinearLayout {
     }
 
 
+    private fun updateTimeBar() {
+        val timeBar = _timeBar ?: return
+        val video = currentVideo ?: return
+        if (shouldShowTimeBar) {
+            val historyPosition = StateHistory.instance.getHistoryPosition(video.url)
+            timeBar.visibility = if (historyPosition > 0) VISIBLE else GONE
+            timeBar.progress = historyPosition.toFloat() / video.duration.toFloat()
+        } else {
+            timeBar.visibility = GONE
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (isInEditMode) return
+        updateTimeBar()
+        StateHistory.instance.onHistoricVideoChanged.subscribe(this) { changed, _ ->
+            if (changed.url == currentVideo?.url)
+                post { updateTimeBar() }
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        StateHistory.instance.onHistoricVideoChanged.remove(this)
+    }
+
     open fun bind(content: IPlatformContent) {
         isClickable = true;
 
@@ -224,16 +251,7 @@ open class PreviewVideoView : LinearLayout {
                 _containerDuration.visibility = VISIBLE;
             }
 
-            val timeBar = _timeBar
-            if (timeBar != null) {
-                if (shouldShowTimeBar) {
-                    val historyPosition = StateHistory.instance.getHistoryPosition(video.url)
-                    timeBar.visibility = if (historyPosition > 0) VISIBLE else GONE
-                    timeBar.progress = historyPosition.toFloat() / video.duration.toFloat()
-                } else {
-                    timeBar.visibility = GONE
-                }
-            }
+            updateTimeBar()
         }
         else {
             currentVideo = null;

@@ -52,6 +52,7 @@ import com.futo.platformplayer.parsers.HLS
 import com.futo.platformplayer.parsers.HLS.MediaRendition
 import com.futo.platformplayer.parsers.HLS.StreamInfo
 import com.futo.platformplayer.parsers.HLS.VariantPlaylistReference
+import com.futo.platformplayer.receivers.MediaControlReceiver
 import com.futo.platformplayer.states.StateApp
 import com.futo.platformplayer.states.StateDownloads
 import com.futo.platformplayer.states.StateHistory
@@ -1331,6 +1332,19 @@ class UISlideOverlays {
                             },
                             invokeParent = false
                         ) else null,
+                    if(!video.isLive)
+                        SlideUpMenuItem(
+                            container.context,
+                            R.drawable.ic_mark_watched,
+                            container.context.getString(R.string.mark_as_watched),
+                            "",
+                            tag = "mark_as_watched",
+                            call = {
+                                //The player would save its own position over the mark
+                                if(StateHistory.instance.markAsWatched(video) && StatePlayer.instance.currentVideo?.url == video.url)
+                                    MediaControlReceiver.onCloseReceived.emit();
+                            }
+                        ) else null,
                     createShareItem(container, video),
                     createBlockCreatorItem(container, video, onCreatorBlocked))
                         + actions).filterNotNull()
@@ -1359,13 +1373,6 @@ class UISlideOverlays {
                         "${watchLater.size} " + container.context.getString(R.string.videos),
                         tag = "watch later",
                         call = { StatePlaylists.instance.addToWatchLater(SerializedPlatformVideo.fromVideo(video), true); }),
-                    SlideUpMenuItem(
-                        container.context,
-                        R.drawable.ic_history,
-                        container.context.getString(R.string.add_to_history),
-                        "Mark as watched",
-                        tag = "history",
-                        call = { StateHistory.instance.markAsWatched(video); }),
                 ));
 
             val playlistItems = arrayListOf<SlideUpMenuItem>();
