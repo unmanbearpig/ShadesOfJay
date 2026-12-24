@@ -42,7 +42,6 @@ import kotlinx.coroutines.launch
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.util.Locale
-import kotlin.math.abs
 
 
 class GestureControlView : LinearLayout {
@@ -55,6 +54,7 @@ class GestureControlView : LinearLayout {
     private val _layoutRewind: LinearLayout;
     private var _rewinding: Boolean = false;
     private var _skipping: Boolean = false;
+    private var _skipPointerId: Int = -1;
     private var _animatorSetControls: AnimatorSet? = null;
     private var _animatorSetFastForward: AnimatorSet? = null;
     private var _fastForwardCounter: Int = 1;
@@ -225,6 +225,9 @@ class GestureControlView : LinearLayout {
                             }
                         }
                     }
+                } else if (_skipping && _scaleFactor <= 1.0f) {
+                    //Two thumbs tapping in turn can overlap, unzoomed there is nothing to pan so keep skipping
+                    return true
                 } else if (_isZoomPanEnabled && _isFullScreen && !_isZooming && Settings.instance.gestureControls.pan) {
                     _isPanning = true
                     stopAllGestures()
@@ -271,16 +274,9 @@ class GestureControlView : LinearLayout {
                     return false;
                 }
 
-                val centerArea = if (height != 0) 0.33f + (0.20f - 0.33f) * (((width.toFloat() / height.toFloat()) - 1f) / ((20f / 9f) - 1f)).coerceIn(0f, 1f) else 0.2f
-                val rewindArea = (1 - centerArea) / 2
-                val forwardArea = rewindArea
-                assert(abs(centerArea + rewindArea + forwardArea - 1) < 0.01)
-
-                val xfrac = ev.x / width
-                if (xfrac <= rewindArea) {
-                    startFastForward(true)
-                } else if (xfrac >= 1 - forwardArea) {
-                    startFastForward(false)
+                val rewinding = isRewindSide(ev.x)
+                if (rewinding != null) {
+                    startFastForward(rewinding)
                 } else {
                     onTogglePlayPause.emit()
                 }
@@ -371,13 +367,26 @@ class GestureControlView : LinearLayout {
 
         cancelHideJob();
 
+        val pointerId = ev.getPointerId(ev.actionIndex);
+        val isPointerDown = ev.actionMasked == MotionEvent.ACTION_DOWN || ev.actionMasked == MotionEvent.ACTION_POINTER_DOWN;
+        if (isPointerDown) {
+            _skipPointerId = pointerId;
+        }
+
         if (_skipping) {
-            if (ev.action == MotionEvent.ACTION_UP) {
+            if (ev.actionMasked == MotionEvent.ACTION_UP) {
                 startExitFastForward();
                 stopAutoFastForward();
-            } else if (ev.action == MotionEvent.ACTION_DOWN) {
+            } else if (ev.actionMasked == MotionEvent.ACTION_POINTER_UP && pointerId == _skipPointerId) {
+                stopAutoFastForward();
+            } else if (isPointerDown) {
                 _jobExitFastForward?.cancel();
                 _jobExitFastForward = null;
+
+                val rewinding = isRewindSide(ev.getX(ev.actionIndex));
+                if (rewinding != null && rewinding != _rewinding) {
+                    switchFastForwardDirection(rewinding);
+                }
 
                 startAutoFastForward();
                 fastForwardTick();
@@ -596,6 +605,15 @@ class GestureControlView : LinearLayout {
         _scope.cancel();
     }
 
+    /** True on the side that skips back, false on the side that skips forward, null in the center. */
+    private fun isRewindSide(x: Float): Boolean? {
+        val centerArea = if (height != 0) 0.33f + (0.20f - 0.33f) * (((width.toFloat() / height.toFloat()) - 1f) / ((20f / 9f) - 1f)).coerceIn(0f, 1f) else 0.2f
+        val sideArea = (1 - centerArea) / 2
+
+        val xfrac = x / width
+        return if (xfrac <= sideArea) true else if (xfrac >= 1 - sideArea) false else null
+    }
+
     private fun startFastForward(rewinding: Boolean) {
         _skipping = true;
         _rewinding = rewinding;
@@ -642,6 +660,18 @@ class GestureControlView : LinearLayout {
         } else {
             (_imageFastForward.drawable as Animatable?)?.start();
         }
+    }
+    private fun switchFastForwardDirection(rewinding: Boolean) {
+        _rewinding = rewinding;
+        _fastForwardCounter = 0;
+
+        val (oldLayout, newLayout) = if (rewinding) Pair(_layoutFastForward, _layoutRewind) else Pair(_layoutRewind, _layoutFastForward);
+        val (oldImage, newImage) = if (rewinding) Pair(_imageFastForward, _imageRewind) else Pair(_imageRewind, _imageFastForward);
+        oldLayout.visibility = View.GONE;
+        newLayout.alpha = 1.0f;
+        newLayout.visibility = View.VISIBLE;
+        (oldImage.drawable as Animatable?)?.stop();
+        (newImage.drawable as Animatable?)?.start();
     }
     private fun stopFastForward() {
         _jobExitFastForward?.cancel();
